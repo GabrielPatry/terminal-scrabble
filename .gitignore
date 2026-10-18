@@ -1,0 +1,21 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv
+
+# Rust-generated files
+/target
+*.so
+*.pyd
+*.dll
+
+# dictionnary
+dictionnary.txt

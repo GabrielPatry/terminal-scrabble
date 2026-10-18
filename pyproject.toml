@@ -1,0 +1,41 @@
+[project]
+name = "terminal-scrabble"
+version = "0.1.0"
+description = "A CLI word finder for Scrabble with Rust-accelerated matching"
+readme = "README.md"
+authors = [
+    { name = "gabriel", email = "144031387+GabrielPatry@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+]
+
+[project.scripts]
+terminal-scrabble = "terminal_scrabble.cli:main"
+
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[tool.maturin]
+python-source = "python"
+module-name = "terminal_scrabble._rust"
+
+[tool.uv]
+cache-keys = [
+    "pyproject.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "**/*.rs",
+]
+
+[tool.ruff]
+src = ["python"]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "pytest",
+    "ruff",
+    "ty",
+]
