@@ -19,17 +19,12 @@ def get_dict_path() -> str:
     return "dictionnary.txt"  # Default
 
 
-def format_word_with_jokers(word: str, joker_positions: list[int]) -> str:
-    """Format a word with '*' inserted at joker positions."""
+def format_joker_info(joker_positions: list[int]) -> str:
+    """Format joker positions for display."""
     if not joker_positions:
-        return word
-
-    word_list = list(word)
-    for pos in joker_positions:
-        if pos < len(word_list):
-            word_list[pos] = '*'
-
-    return ''.join(word_list)
+        return ""
+    positions = ", ".join(str(p) for p in joker_positions)
+    return f"  (jokers at: {positions})"
 
 
 def main() -> None:
@@ -56,10 +51,8 @@ def main() -> None:
     print("=" * 50)
 
     for i, scored_word in enumerate(results, 1):
-        word_with_jokers = format_word_with_jokers(
-            scored_word.word, scored_word.joker_positions
-        )
-        print(f"{i:4}. {word_with_jokers:25} Score: {scored_word.score:3}")
+        joker_info = format_joker_info(scored_word.joker_positions)
+        print(f"{i:4}. {scored_word.word:25} Score: {scored_word.score:3}{joker_info}")
 
 
 if __name__ == "__main__":

@@ -54,8 +54,9 @@ Letters have the following Scrabble values:
 
 The output shows:
 - Rank (1, 2, 3, ...)
-- Word with joker positions marked with `*`
+- The actual word (as it appears in the dictionary)
 - Score (sum of letter values, jokers contribute 0)
+- Joker positions (0-indexed) when jokers are used
 
 Example output:
 ```
@@ -71,9 +72,9 @@ With jokers:
 ```
 Found 63 possible words for letters: ABC*
 ==================================================
-   1. *BAC                      Score:   7
+   1. ABAC                      Score:   7  (jokers at: 0)
    2. BAC                       Score:   7
-   3. BAC*                      Score:   7
+   3. BACX                      Score:   7  (jokers at: 3)
    ...
 ```
 
@@ -122,7 +123,7 @@ The Rust extension (`terminal_scrabble._rust`) provides:
 The Python CLI provides a simple command-line interface:
 - Accepts letters as command-line argument
 - Displays results sorted by score
-- Marks joker positions with `*` in the output
+- Shows the actual word with joker positions listed separately
 
 ## Testing
 
