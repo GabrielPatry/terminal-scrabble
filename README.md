@@ -45,16 +45,17 @@ uv run terminal-scrabble-tui
 
 The TUI is built with [Textual](https://textual.textualize.io/) and shows:
 
-- A 15x15 board (`+` empty, `A`-`Z` tiles, `*` joker)
-- A suggestions panel on the left (placeholder words for now)
+- A 15x15 board (`+` empty, `A`-`Z` tiles, `*` joker) as a plain grid of
+  widgets with a cursor
+- A suggestions list on the right (placeholder words for now): navigate
+  with the arrow keys; the highlighted word is previewed on the board
 - A rack and letters input at the bottom
 
-Type your letters in the input and press `Enter` to fill the rack, then use
-the board: arrow keys move the cursor, and typing a letter places it if it is
-in the rack (and removes it from the rack). Typing lowercase advances the
-cursor to the right (horizontal word); typing with Shift or Caps Lock (i.e.
-uppercase) advances the cursor downwards (vertical word). Press `Ctrl+Q` to
-quit.
+Type your letters in the input and press `Enter` to fill the rack. On the
+board: arrow keys move the cursor; typing a letter places it (lowercase
+advances right / horizontal, uppercase i.e. Shift or Caps Lock advances
+down / vertical); `Backspace` removes the letter under the cursor. Press
+`Ctrl+Q` to quit.
 
 ### Letter Values
 
