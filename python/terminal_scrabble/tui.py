@@ -172,8 +172,8 @@ class ScrabbleApp(App):
         layout: grid;
         grid-size: 15 15;
         grid-gutter: 0;
-        width: 30;
-        height: 15;
+        width: 45;
+        height: 45;
     }
     .cell {
         content-align: center middle;
@@ -183,9 +183,13 @@ class ScrabbleApp(App):
     .cell.dark { background: $surface; }
     .cell.tile {
         background: $accent-darken-2;
+        border: round $accent;
     }
-    .cell.cursor { background: $primary-darken-1; }
-    .cell.preview { background: $secondary-darken-1; }
+    .cell.cursor { border: round $primary-lighten-1; }
+    .cell.preview {
+        background: $secondary-darken-1;
+        border: round $secondary;
+    }
     #rack-box {
         height: auto;
         width: 100%;
