@@ -36,7 +36,25 @@ uv run terminal-scrabble ABC*
 
 # Multiple jokers
 uv run terminal-scrabble A**E
+
+# Launch the TUI
+uv run terminal-scrabble-tui
 ```
+
+### TUI
+
+The TUI is built with [Textual](https://textual.textualize.io/) and shows:
+
+- A 15x15 board (`+` empty, `A`-`Z` tiles, `*` joker)
+- A suggestions panel on the left (placeholder words for now)
+- A rack and letters input at the bottom
+
+Type your letters in the input and press `Enter` to fill the rack, then use
+the board: arrow keys move the cursor, and typing a letter places it if it is
+in the rack (and removes it from the rack). Typing lowercase advances the
+cursor to the right (horizontal word); typing with Shift or Caps Lock (i.e.
+uppercase) advances the cursor downwards (vertical word). Press `Ctrl+Q` to
+quit.
 
 ### Letter Values
 
@@ -90,6 +108,8 @@ terminal-scrabble/
 │   └── terminal_scrabble/
 │       ├── __init__.py         # Package init
 │       ├── cli.py              # CLI interface
+│       ├── tui.py              # Textual TUI application
+│       ├── grid.py             # 15x15 board model
 │       ├── _rust.pyi           # Type stubs for the Rust extension
 │       └── py.typed            # PEP 561 marker
 ├── tests/
@@ -138,11 +158,11 @@ Or test the library directly:
 ```python
 from terminal_scrabble._rust import Dictionary
 
-d = Dictionary('dictionnary.txt')
-results = d.find_words('ABCDE')
+d = Dictionary("dictionnary.txt")
+results = d.find_words("ABCDE")
 
 for r in results:
-    print(f'{r.word} - {r.score} - jokers: {r.joker_positions}')
+    print(f"{r.word} - {r.score} - jokers: {r.joker_positions}")
 ```
 
 ## Performance

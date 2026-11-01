@@ -8,10 +8,12 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "textual>=8.2.8",
 ]
 
 [project.scripts]
 terminal-scrabble = "terminal_scrabble.cli:main"
+terminal-scrabble-tui = "terminal_scrabble.tui:main"
 
 [build-system]
 requires = ["maturin>=1.0,<2.0"]
@@ -36,6 +38,10 @@ src = ["python"]
 dev = [
     "ipykernel>=7.4.0",
     "pytest",
+    "pytest-asyncio>=1.4.1",
     "ruff",
     "ty",
 ]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
