@@ -32,7 +32,8 @@ class Cell(Static):
     can_focus = False
 
     def __init__(self, row: int, col: int) -> None:
-        super().__init__("", classes="cell")
+        classes = "cell light" if (row + col) % 2 == 0 else "cell dark"
+        super().__init__("", classes=classes)
         self.row = row
         self.col = col
 
@@ -171,15 +172,15 @@ class ScrabbleApp(App):
         layout: grid;
         grid-size: 15 15;
         grid-gutter: 0;
-        width: 30;
-        height: 15;
-        background: $boost;
+        width: 60;
+        height: 30;
     }
     .cell {
         content-align: center middle;
         text-style: bold;
-        background: $surface;
     }
+    .cell.light { background: $panel; }
+    .cell.dark { background: $surface; }
     .cell.tile {
         background: $accent-darken-2;
     }
