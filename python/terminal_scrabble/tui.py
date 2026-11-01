@@ -11,7 +11,7 @@ from textual.containers import Horizontal, Vertical
 from textual.events import Key
 from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, Static
 
-from terminal_scrabble.grid import BOARD_SIZE, Board
+from terminal_scrabble.grid import BOARD_SIZE, EMPTY, Board
 
 RACK_SIZE = 7
 RACK_EMPTY = "."
@@ -27,25 +27,22 @@ PLACEHOLDER_SUGGESTIONS = [
 
 
 class Cell(Static):
-    """A single board cell widget."""
+    """A single board cell widget: blank when empty, tile-styled when set."""
 
     can_focus = False
 
     def __init__(self, row: int, col: int) -> None:
-        super().__init__("+", classes="cell")
+        super().__init__("", classes="cell")
         self.row = row
         self.col = col
 
     def set_tile(self, tile: str) -> None:
+        self.add_class("tile")
         self.update(tile)
 
     def clear_tile(self) -> None:
-        self.update("+")
-
-    @property
-    def text(self) -> str:
-        """Plain text currently displayed in this cell."""
-        return str(self.content)
+        self.remove_class("tile")
+        self.update("")
 
 
 class BoardGrid(Static):
@@ -101,7 +98,7 @@ class BoardGrid(Static):
 
     def remove_tile(self) -> None:
         row, col = self.cursor_row, self.cursor_col
-        self.board.place(row, col, "+")
+        self.board.place(row, col, EMPTY)
         self.cell_at(row, col).clear_tile()
 
     def advance(self, vertical: bool) -> None:
@@ -122,7 +119,8 @@ class BoardGrid(Static):
         self.preview_word = ""
         for cell in self.preview_cells:
             cell.remove_class("preview")
-            cell.update(self.board.get(cell.row, cell.col))
+            tile = self.board.get(cell.row, cell.col)
+            cell.update("" if tile == EMPTY else tile)
         self.preview_cells = []
 
     def action_cursor_up(self) -> None:
@@ -142,7 +140,7 @@ class SuggestionItem(ListItem):
     """A suggested word with its score, carrying the word for preview."""
 
     def __init__(self, word: str, score: int) -> None:
-        super().__init__(Static(f"{word}   {score}", classes="suggestion"))
+        super().__init__(Static(f"{word}  {score}", classes="suggestion"))
         self.word = word
 
 
@@ -158,54 +156,59 @@ class RackWidget(Static):
 
 
 class ScrabbleApp(App):
-    """Main application: board, suggestions and rack."""
+    """Main application: board, toggleable suggestions and rack."""
 
     TITLE = "terminal-scrabble"
     CSS = """
-    Screen { layout: horizontal; }
-    #main { layout: vertical; }
+    Screen { layout: vertical; }
+    #body { layout: horizontal; height: 1fr; }
+    #main { layout: vertical; width: auto; }
     #board {
         layout: grid;
         grid-size: 15 15;
         grid-gutter: 0;
-        width: 62;
+        width: 61;
         height: auto;
-        border: round $primary-darken-2;
+    }
+    .cell {
+        width: 4;
+        height: 3;
+        content-align: center middle;
+        text-style: bold;
+        background: $primary-darken-3;
+    }
+    .cell.tile {
+        background: $accent-darken-2;
+        border: round $accent;
+    }
+    .cell.cursor { border: round $primary-lighten-1; }
+    .cell.preview {
+        background: $secondary-darken-2;
+        border: round $secondary;
+    }
+    #rack-box {
+        height: auto;
+        width: 61;
         padding: 1 2;
         background: $surface;
     }
-    .cell {
-        width: 3;
-        height: 1;
-        content-align: center middle;
-        color: $text;
-    }
-    .cell.cursor { background: $primary; color: $text; }
-    .cell.preview { background: $accent-darken-1; color: $text; }
-    #rack-box {
-        height: auto;
-        border: round $primary-darken-2;
-        padding: 0 2;
-        margin-top: 1;
-    }
-    #rack-label { color: $primary-lighten-2; }
-    #rack { width: auto; margin-left: 2; }
+    #rack-label { color: $primary-lighten-2; width: auto; }
+    #rack { width: auto; }
+    #rack-input { width: 1fr; }
     #side {
-        width: 1fr;
+        width: 22;
         layout: vertical;
-        border: round $primary-darken-2;
-        margin-left: 1;
         padding: 0 1;
+        margin-left: 1;
     }
+    #side.hidden { display: none; }
     #side-title { color: $primary-lighten-2; }
-    #suggestions {
-        height: 1fr;
-        background: $surface;
-    }
+    #suggestions { height: 1fr; }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+q", "quit", "Quit"),
+        Binding("ctrl+s", "toggle_suggestions", "Suggestions"),
         Binding("tab", "app.focus_next", "Focus next", show=False),
     ]
 
@@ -239,6 +242,10 @@ class ScrabbleApp(App):
 
     def refresh_rack(self) -> None:
         self.query_one(RackWidget).refresh_tiles(self.rack)
+
+    def action_toggle_suggestions(self) -> None:
+        """Show or hide the suggestions sidebar."""
+        self.query_one("#side").toggle_class("hidden")
 
     def on_key(self, event: Key) -> None:
         if not self.board_widget.has_focus:

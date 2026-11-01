@@ -45,10 +45,11 @@ uv run terminal-scrabble-tui
 
 The TUI is built with [Textual](https://textual.textualize.io/) and shows:
 
-- A 15x15 board (`+` empty, `A`-`Z` tiles, `*` joker) as a plain grid of
-  widgets with a cursor
+- A 15x15 board as a plain grid of widgets: blank empty cells, tiles
+  rendered as rounded, colored elements (`A`-`Z` letters, `*` joker)
 - A suggestions list on the right (placeholder words for now): navigate
-  with the arrow keys; the highlighted word is previewed on the board
+  with the arrow keys; the highlighted word is previewed on the board;
+  toggle the sidebar with `Ctrl+S`
 - A rack and letters input at the bottom
 
 Type your letters in the input and press `Enter` to fill the rack. On the

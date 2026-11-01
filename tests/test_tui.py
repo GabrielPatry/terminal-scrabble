@@ -1,5 +1,7 @@
 """Tests for the TUI application logic using textual's pilot."""
 
+from textual.widgets import Input, ListView
+
 from terminal_scrabble.tui import PLACEHOLDER_SUGGESTIONS, RACK_SIZE, ScrabbleApp
 
 
@@ -13,7 +15,8 @@ async def test_rack_starts_empty() -> None:
 async def test_letters_input_fills_rack() -> None:
     app = ScrabbleApp()
     async with app.run_test() as pilot:
-        await pilot.click("#rack-input")
+        app.query_one("#rack-input", Input).focus()
+        await pilot.pause()
         await pilot.press(*"ABC*")
         await pilot.press("enter")
         assert app.rack == ["A", "B", "C", "*"]
@@ -23,7 +26,8 @@ async def test_letters_input_fills_rack() -> None:
 async def test_rack_capped_at_seven() -> None:
     app = ScrabbleApp()
     async with app.run_test() as pilot:
-        await pilot.click("#rack-input")
+        app.query_one("#rack-input", Input).focus()
+        await pilot.pause()
         await pilot.press(*"ABCDEFGHIJ")
         await pilot.press("enter")
         assert len(app.rack) == RACK_SIZE
@@ -103,8 +107,6 @@ async def test_backspace_removes_letter() -> None:
 async def test_suggestion_highlight_previews_word() -> None:
     app = ScrabbleApp()
     async with app.run_test() as pilot:
-        from textual.widgets import ListView
-
         app.query_one("#suggestions", ListView).focus()
         await pilot.press("down")
         await pilot.pause()
@@ -113,3 +115,16 @@ async def test_suggestion_highlight_previews_word() -> None:
         assert app.board_widget.preview_cells
         assert app.board_widget.preview_cells[0].has_class("preview")
         await pilot.pause()
+
+
+async def test_suggestions_toggle() -> None:
+    app = ScrabbleApp()
+    async with app.run_test() as pilot:
+        side = app.query_one("#side")
+        assert side.display
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert not side.display
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert side.display
