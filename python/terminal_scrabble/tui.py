@@ -26,6 +26,11 @@ PLACEHOLDER_SUGGESTIONS = [
 ]
 
 
+def fullwidth(tile: str) -> str:
+    """Map an ASCII tile to its fullwidth form (double-width display)."""
+    return chr(ord(tile) + 0xFEE0)
+
+
 class Cell(Static):
     """A single board cell widget: blank when empty, tile-styled when set."""
 
@@ -39,7 +44,7 @@ class Cell(Static):
 
     def set_tile(self, tile: str) -> None:
         self.add_class("tile")
-        self.update(tile)
+        self.update(fullwidth(tile))
 
     def clear_tile(self) -> None:
         self.remove_class("tile")
@@ -113,7 +118,7 @@ class BoardGrid(Static):
         for i, char in enumerate(word):
             cell = self.cell_at(row, start + i)
             cell.add_class("preview")
-            cell.update(char)
+            cell.update(fullwidth(char))
             self.preview_cells.append(cell)
 
     def clear_preview(self) -> None:
@@ -172,8 +177,8 @@ class ScrabbleApp(App):
         layout: grid;
         grid-size: 15 15;
         grid-gutter: 0;
-        width: 60;
-        height: 30;
+        width: 30;
+        height: 15;
     }
     .cell {
         content-align: center middle;
