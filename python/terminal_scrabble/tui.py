@@ -171,13 +171,11 @@ class ScrabbleApp(App):
         layout: grid;
         grid-size: 15 15;
         grid-gutter: 0;
-        width: auto;
-        height: auto;
+        width: 30;
+        height: 15;
         background: $boost;
     }
     .cell {
-        width: 2;
-        height: 1;
         content-align: center middle;
         text-style: bold;
         background: $surface;
