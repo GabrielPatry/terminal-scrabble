@@ -162,47 +162,48 @@ class ScrabbleApp(App):
     CSS = """
     Screen { layout: vertical; }
     #body { layout: horizontal; height: 1fr; }
-    #main { layout: vertical; width: auto; }
+    #board-area {
+        width: 1fr;
+        height: 1fr;
+        align: center middle;
+    }
     #board {
         layout: grid;
         grid-size: 15 15;
         grid-gutter: 0;
-        width: 61;
+        width: auto;
         height: auto;
+        background: $boost;
     }
     .cell {
-        width: 4;
-        height: 3;
+        width: 2;
+        height: 1;
         content-align: center middle;
         text-style: bold;
-        background: $primary-darken-3;
+        background: $surface;
     }
     .cell.tile {
         background: $accent-darken-2;
-        border: round $accent;
     }
-    .cell.cursor { border: round $primary-lighten-1; }
-    .cell.preview {
-        background: $secondary-darken-2;
-        border: round $secondary;
-    }
+    .cell.cursor { background: $primary-darken-1; }
+    .cell.preview { background: $secondary-darken-1; }
     #rack-box {
         height: auto;
-        width: 61;
-        padding: 1 2;
-        background: $surface;
+        width: 100%;
+        padding: 0 2;
     }
-    #rack-label { color: $primary-lighten-2; width: auto; }
+    #rack-label { width: auto; color: $text-muted; }
     #rack { width: auto; }
     #rack-input { width: 1fr; }
     #side {
-        width: 22;
+        width: 26;
+        height: 1fr;
         layout: vertical;
         padding: 0 1;
-        margin-left: 1;
+        border-left: tall $boost;
     }
     #side.hidden { display: none; }
-    #side-title { color: $primary-lighten-2; }
+    #side-title { color: $text-muted; }
     #suggestions { height: 1fr; }
     """
 
@@ -220,12 +221,8 @@ class ScrabbleApp(App):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
         with Horizontal(id="body"):
-            with Vertical(id="main"):
+            with Vertical(id="board-area"):
                 yield self.board_widget
-                with Horizontal(id="rack-box"):
-                    yield Label("Rack:", id="rack-label")
-                    yield RackWidget(id="rack")
-                    yield Input(placeholder="letters: ABC*", id="rack-input")
             with Vertical(id="side"):
                 yield Label("Suggestions", id="side-title")
                 yield ListView(
@@ -235,6 +232,10 @@ class ScrabbleApp(App):
                     ),
                     id="suggestions",
                 )
+        with Horizontal(id="rack-box"):
+            yield Label("Rack:", id="rack-label")
+            yield RackWidget(id="rack")
+            yield Input(placeholder="letters: ABC*", id="rack-input")
         yield Footer()
 
     def on_mount(self) -> None:
