@@ -118,7 +118,8 @@ terminal-scrabble/
 │       └── py.typed            # PEP 561 marker
 ├── tests/
 │   └── test_basic.py           # Pytest test suite
-├── dictionnary.txt             # French dictionary (411,429 words)
+├── test_dictionnary.txt        # Small dictionary dedicated to tests
+├── dictionnary.txt             # French dictionary (411,429 words, not committed)
 ├── pyproject.toml              # Project & build configuration
 └── uv.lock                     # uv dependency lock
 ```

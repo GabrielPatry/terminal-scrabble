@@ -1,4 +1,8 @@
-"""Tests for terminal-scrabble."""
+"""Tests for terminal-scrabble, based on test_dictionnary.txt.
+
+Loaded dictionary (deduplicated, uppercased): ABAC, BAC, BADE, BEC, CAB,
+ABC, AA, AB.
+"""
 
 from pathlib import Path
 
@@ -7,18 +11,21 @@ import pytest
 from terminal_scrabble._rust import Dictionary, ScoredWord
 from terminal_scrabble.cli import format_joker_info
 
-DICT_PATH = str(Path(__file__).resolve().parent.parent / "dictionnary.txt")
+DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionnary.txt")
+
+EXPECTED_WORDS = {"ABAC", "BAC", "BADE", "BEC", "CAB", "ABC", "AA", "AB"}
 
 
 @pytest.fixture(scope="module")
 def dictionary() -> Dictionary:
-    """Load the dictionary once for all tests in this module."""
+    """Load the test dictionary once for all tests in this module."""
     return Dictionary(DICT_PATH)
 
 
 def test_dictionary_loading(dictionary: Dictionary) -> None:
-    """Test that dictionary loads correctly."""
-    assert len(dictionary.words) == 411429
+    """Test that dictionary loads, deduplicates and uppercases correctly."""
+    assert set(dictionary.words) == EXPECTED_WORDS
+    assert len(dictionary.words) == len(EXPECTED_WORDS)
     assert all(word.isalpha() for word in dictionary.words)
     assert all(word == word.upper() for word in dictionary.words)
 
@@ -26,50 +33,87 @@ def test_dictionary_loading(dictionary: Dictionary) -> None:
 def test_basic_word_matching(dictionary: Dictionary) -> None:
     """Test basic word matching without jokers."""
     results = dictionary.find_words("ABC")
-    assert len(results) > 0
+    assert {r.word for r in results} == {"ABC", "BAC", "CAB", "AB"}
     for r in results:
         assert isinstance(r, ScoredWord)
-        assert r.score >= 0
         assert all(pos < len(r.word) for pos in r.joker_positions)
     for i in range(1, len(results)):
         assert results[i - 1].score >= results[i].score
 
 
+def test_word_not_formable(dictionary: Dictionary) -> None:
+    """Test that words needing unavailable letters are not returned."""
+    results = dictionary.find_words("Z")
+    assert len(results) == 0
+
+
 def test_joker_matching(dictionary: Dictionary) -> None:
     """Test word matching with jokers."""
     results = dictionary.find_words("ABC*")
-    assert len(results) > 0
+    assert {r.word for r in results} == {
+        "ABC",
+        "BAC",
+        "CAB",
+        "AB",
+        "ABAC",
+        "BEC",
+        "AA",
+    }
     joker_words = [r for r in results if r.joker_positions]
-    assert len(joker_words) > 0
+    assert {r.word for r in joker_words} == {"ABAC", "BEC", "AA"}
+
+
+def test_joker_positions(dictionary: Dictionary) -> None:
+    """Test the exact joker positions and scores for joker-formed words."""
+    results = dictionary.find_words("ABC*")
+    by_word = {r.word: r for r in results}
+    assert by_word["ABAC"].joker_positions == [2]
+    assert by_word["ABAC"].score == 7
+    assert by_word["BEC"].joker_positions == [1]
+    assert by_word["BEC"].score == 6
+    assert by_word["AA"].joker_positions == [1]
+    assert by_word["AA"].score == 1
 
 
 def test_scoring(dictionary: Dictionary) -> None:
     """Test that scoring is correct."""
     results = dictionary.find_words("ABC")
-    bac_results = [r for r in results if r.word == "BAC"]
-    assert len(bac_results) == 1
-    assert bac_results[0].score == 7
+    by_word = {r.word: r for r in results}
+    assert by_word["ABC"].score == 7
+    assert by_word["BAC"].score == 7
+    assert by_word["CAB"].score == 7
+    assert by_word["AB"].score == 4
+    assert by_word["AB"].joker_positions == []
+
+
+def test_five_letters(dictionary: Dictionary) -> None:
+    """Test matching with more letters available."""
+    results = dictionary.find_words("ABCDE")
+    assert {r.word for r in results} == {
+        "ABC",
+        "BAC",
+        "CAB",
+        "AB",
+        "BADE",
+        "BEC",
+    }
+    by_word = {r.word: r for r in results}
+    assert by_word["BADE"].score == 7
+    assert by_word["BADE"].joker_positions == []
 
 
 def test_edge_cases(dictionary: Dictionary) -> None:
     """Test edge cases."""
     assert len(dictionary.find_words("")) == 0
-    assert len(dictionary.find_words("AA")) > 0
-    assert len(dictionary.find_words("*****")) > 0
+    assert len(dictionary.find_words("AA")) == 1
+    assert len(dictionary.find_words("*****")) == len(EXPECTED_WORDS)
 
 
 def test_no_duplicates(dictionary: Dictionary) -> None:
     """Test that no duplicate words appear in results."""
-    results = dictionary.find_words("ABC*")
-    words = [r.word for r in results]
-    assert len(words) == len(set(words))
-
-
-def test_no_duplicates_no_jokers(dictionary: Dictionary) -> None:
-    """Test that no duplicate words appear without jokers."""
-    results = dictionary.find_words("ABCDE")
-    words = [r.word for r in results]
-    assert len(words) == len(set(words))
+    for letters in ("ABC*", "ABCDE", "*****"):
+        words = [r.word for r in dictionary.find_words(letters)]
+        assert len(words) == len(set(words))
 
 
 def test_word_is_actual_word(dictionary: Dictionary) -> None:
@@ -77,6 +121,7 @@ def test_word_is_actual_word(dictionary: Dictionary) -> None:
     results = dictionary.find_words("ABC*")
     for r in results:
         assert r.word.isalpha()
+        assert r.word in EXPECTED_WORDS
         assert "*" not in r.word
 
 
