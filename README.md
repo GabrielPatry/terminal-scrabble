@@ -36,29 +36,7 @@ uv run terminal-scrabble ABC*
 
 # Multiple jokers
 uv run terminal-scrabble A**E
-
-# Launch the TUI
-uv run terminal-scrabble-tui
 ```
-
-### TUI
-
-The TUI is built with [Textual](https://textual.textualize.io/) and shows:
-
-- A 15x15 board as a plain grid of widgets: blank empty cells, tiles
-  rendered as rounded, colored elements (`A`-`Z` letters, `*` joker)
-- A suggestions list on the right (placeholder words for now): navigate
-  with the arrow keys; the highlighted word is overlaid on the board at
-  its position, on top of played letters; clicking a cell clears the
-  overlay; toggle the sidebar with `Ctrl+S`
-- A letters input (`ABC*`) at the bottom of the suggestions column,
-  ready for the solver to consume in a later version
-
-Type your letters in the input and press `Enter` to fill the rack. On the
-board: arrow keys move the cursor; typing a letter places it (lowercase
-advances right / horizontal, uppercase i.e. Shift or Caps Lock advances
-down / vertical); `Backspace` removes the letter under the cursor. Press
-`Ctrl+Q` to quit.
 
 ### Letter Values
 
@@ -96,7 +74,7 @@ Found 63 possible words for letters: ABC*
 ==================================================
    1. ABAC                      Score:   7  (jokers at: 0)
    2. BAC                       Score:   7
-   3. BACX                      Score:   7  (jokers at: 3)
+   3. BACS                     Score:   7  (jokers at: 3)
    ...
 ```
 
@@ -112,8 +90,6 @@ terminal-scrabble/
 │   └── terminal_scrabble/
 │       ├── __init__.py         # Package init
 │       ├── cli.py              # CLI interface
-│       ├── tui.py              # Textual TUI application
-│       ├── grid.py             # 15x15 board model
 │       ├── _rust.pyi           # Type stubs for the Rust extension
 │       └── py.typed            # PEP 561 marker
 ├── tests/
@@ -162,11 +138,11 @@ Or test the library directly:
 ```python
 from terminal_scrabble._rust import Dictionary
 
-d = Dictionary("dictionnary.txt")
-results = d.find_words("ABCDE")
+d = Dictionary('dictionnary.txt')
+results = d.find_words('ABCDE')
 
 for r in results:
-    print(f"{r.word} - {r.score} - jokers: {r.joker_positions}")
+    print(f'{r.word} - {r.score} - jokers: {r.joker_positions}')
 ```
 
 ## Performance

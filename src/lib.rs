@@ -1,11 +1,14 @@
+mod dictionary;
+mod grid2d;
+mod solver;
+
 use pyo3::prelude::*;
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::{self, BufRead};
-use std::path::Path;
+
+use dictionary::load_and_validate_dictionary;
 
 /// Letter values according to Scrabble rules
-fn get_letter_value(c: char) -> u32 {
+pub(crate) fn get_letter_value(c: char) -> u32 {
     match c.to_ascii_uppercase() {
         'A' | 'E' | 'I' | 'O' | 'U' | 'L' | 'N' | 'S' | 'T' | 'R' => 1,
         'D' | 'G' => 2,
@@ -175,46 +178,13 @@ fn can_form_word(
     Some((score, joker_positions))
 }
 
-/// Validate a single dictionary line, returning the uppercase word or None if empty
-fn validate_word(line: &str, line_num: usize) -> io::Result<Option<String>> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    if !trimmed.chars().all(|c| c.is_ascii_alphabetic()) {
-        let msg = format!(
-            "Line {}: '{}' contains non-alphabetic characters",
-            line_num + 1,
-            trimmed
-        );
-        return Err(io::Error::new(io::ErrorKind::InvalidData, msg));
-    }
-    Ok(Some(trimmed.to_uppercase()))
-}
-
-/// Load and validate dictionary from file, deduplicating words
-fn load_and_validate_dictionary(path: &str) -> io::Result<Vec<String>> {
-    let file = File::open(Path::new(path))?;
-    let reader = io::BufReader::new(file);
-    let mut seen = HashSet::new();
-    let mut words = Vec::new();
-
-    for (line_num, line) in reader.lines().enumerate() {
-        if let Some(word) = validate_word(&line?, line_num)? {
-            if seen.insert(word.clone()) {
-                words.push(word);
-            }
-        }
-    }
-
-    Ok(words)
-}
-
 /// Python module
 #[pymodule]
 pub fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ScoredWord>()?;
     m.add_class::<Dictionary>()?;
+    m.add_class::<solver::SolverDictionary>()?;
+    m.add_class::<solver::Play>()?;
     Ok(())
 }
 
@@ -264,25 +234,9 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_word_valid() {
-        assert_eq!(validate_word("hello", 0).unwrap(), Some("HELLO".to_string()));
-    }
-
-    #[test]
-    fn test_validate_word_empty() {
-        assert_eq!(validate_word("", 0).unwrap(), None);
-        assert_eq!(validate_word("   ", 0).unwrap(), None);
-    }
-
-    #[test]
-    fn test_validate_word_invalid() {
-        assert!(validate_word("hello123", 0).is_err());
-    }
-
-    #[test]
-    fn test_load_dictionary_dedup() {
+    fn test_load_dictionary_via_module() {
         let mut path = std::env::temp_dir();
-        path.push("test_dict_dedup.txt");
+        path.push("test_dict_lib.txt");
         std::fs::write(&path, "HELLO\nWORLD\nHELLO\n").unwrap();
         let words = load_and_validate_dictionary(path.to_str().unwrap()).unwrap();
         assert_eq!(words, vec!["HELLO", "WORLD"]);
