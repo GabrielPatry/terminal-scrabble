@@ -1,0 +1,66 @@
+Screen {
+    layout: vertical;
+}
+
+#body {
+    layout: horizontal;
+    height: 1fr;
+}
+
+#board-area {
+    width: 1fr;
+    height: 1fr;
+    align: center middle;
+}
+
+#board {
+    layout: grid;
+    grid-size: 15 15;
+    grid-gutter: 0;
+    width: 105;
+    height: 45;
+}
+
+.cell {
+    content-align: center middle;
+    text-style: bold;
+    border: solid $primary-darken-1;
+}
+
+.cell.tile {
+    border: round $accent;
+}
+
+.cell.cursor {
+    background: $primary;
+}
+
+.cell.preview {
+    border: round $success;
+    color: $success;
+}
+
+#side {
+    width: 30;
+    height: 1fr;
+    layout: vertical;
+    padding: 0 1;
+    border-left: tall $boost;
+}
+
+#side.hidden {
+    display: none;
+}
+
+#side-title {
+    color: $text-muted;
+}
+
+#suggestions {
+    height: 1fr;
+}
+
+#side-input {
+    margin-top: 1;
+    border: round $accent;
+}
