@@ -14,16 +14,14 @@ from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, St
 
 from terminal_scrabble.grid import BOARD_SIZE, EMPTY, Board
 
-RACK_SIZE = 7
-RACK_EMPTY = "."
 PLACEHOLDER_SUGGESTIONS = [
-    ("OXYGEN", 17),
-    ("ZEPHYR", 23),
-    ("QUARTZ", 24),
-    ("JOKER", 15),
-    ("BLIMP", 11),
-    ("MYTH", 12),
-    ("QWERTY", 22),
+    ("OXYGEN", 17, 1, 2, False),
+    ("ZEPHYR", 23, 4, 8, True),
+    ("QUARTZ", 24, 10, 1, False),
+    ("JOKER", 15, 7, 7, True),
+    ("BLIMP", 11, 12, 4, False),
+    ("MYTH", 12, 2, 11, True),
+    ("QWERTY", 22, 14, 13, False),
 ]
 
 
@@ -87,6 +85,7 @@ class BoardGrid(Static):
 
     @on(Cell.Clicked)
     def on_cell_clicked(self, event: Cell.Clicked) -> None:
+        self.clear_preview()
         self.update_cursor(event.row, event.col)
 
     @property
@@ -109,24 +108,32 @@ class BoardGrid(Static):
         self.update_cursor(row, col)
 
     def place(self, tile: str) -> None:
+        if self.is_preview(self.cursor_row, self.cursor_col):
+            return
         self.board.place(self.cursor_row, self.cursor_col, tile)
         self.cell_at(self.cursor_row, self.cursor_col).set_tile(tile)
 
     def remove_tile(self) -> None:
         row, col = self.cursor_row, self.cursor_col
+        if self.is_preview(row, col):
+            return
         self.board.place(row, col, EMPTY)
         self.cell_at(row, col).clear_tile()
 
     def advance(self, vertical: bool) -> None:
         self.move_cursor(1, 0) if vertical else self.move_cursor(0, 1)
 
-    def show_preview(self, word: str) -> None:
+    def is_preview(self, row: int, col: int) -> bool:
+        """Whether the cell is currently covered by the overlay."""
+        return self.cell_at(row, col).has_class("preview")
+
+    def show_preview(self, word: str, row: int, col: int, vertical: bool) -> None:
+        """Display a word overlay at its position, on top of played letters."""
         self.clear_preview()
         self.preview_word = word
-        row = BOARD_SIZE // 2
-        start = max(0, (BOARD_SIZE - len(word)) // 2)
         for i, char in enumerate(word):
-            cell = self.cell_at(row, start + i)
+            cell_row, cell_col = (row + i, col) if vertical else (row, col + i)
+            cell = self.cell_at(cell_row, cell_col)
             cell.add_class("preview")
             cell.update(char)
             self.preview_cells.append(cell)
@@ -153,26 +160,20 @@ class BoardGrid(Static):
 
 
 class SuggestionItem(ListItem):
-    """A suggested word with its score, carrying the word for preview."""
+    """A suggested word with its score and board position for the overlay."""
 
-    def __init__(self, word: str, score: int) -> None:
+    def __init__(
+        self, word: str, score: int, row: int, col: int, vertical: bool
+    ) -> None:
         super().__init__(Static(f"{word}  {score}", classes="suggestion"))
         self.word = word
-
-
-class RackWidget(Static):
-    """Bottom rack display for the player's current tiles."""
-
-    def on_mount(self) -> None:
-        self.refresh_tiles([])
-
-    def refresh_tiles(self, rack: list[str]) -> None:
-        tiles = rack + [RACK_EMPTY] * (RACK_SIZE - len(rack))
-        self.update("  ".join(tiles))
+        self.row = row
+        self.col = col
+        self.vertical = vertical
 
 
 class ScrabbleApp(App):
-    """Main application: board, toggleable suggestions and rack."""
+    """Main application: board and toggleable suggestions panel."""
 
     TITLE = "terminal-scrabble"
     CSS = """
@@ -201,21 +202,14 @@ class ScrabbleApp(App):
         border: round $success;
         color: $success;
     }
-    #rack-box {
-        height: auto;
-        width: 100%;
-        padding: 0 2;
-    }
-    #rack-label { width: auto; color: $text-muted; }
-    #rack { width: auto; }
-    #rack-input { width: 1fr; }
     #side {
-        width: 26;
+        width: 30;
         height: 1fr;
         layout: vertical;
         padding: 0 1;
         border-left: tall $boost;
     }
+    #side-input { margin-top: 1; }
     #side.hidden { display: none; }
     #side-title { color: $text-muted; }
     #suggestions { height: 1fr; }
@@ -229,7 +223,6 @@ class ScrabbleApp(App):
 
     def __init__(self) -> None:
         super().__init__()
-        self.rack: list[str] = []
         self.board_widget = BoardGrid()
 
     def compose(self) -> ComposeResult:
@@ -241,22 +234,16 @@ class ScrabbleApp(App):
                 yield Label("Suggestions", id="side-title")
                 yield ListView(
                     *(
-                        SuggestionItem(word, score)
-                        for word, score in PLACEHOLDER_SUGGESTIONS
+                        SuggestionItem(word, score, row, col, vertical)
+                        for word, score, row, col, vertical in PLACEHOLDER_SUGGESTIONS
                     ),
                     id="suggestions",
                 )
-        with Horizontal(id="rack-box"):
-            yield Label("Rack:", id="rack-label")
-            yield RackWidget(id="rack")
-            yield Input(placeholder="letters: ABC*", id="rack-input")
+                yield Input(placeholder="letters: ABC*", id="side-input")
         yield Footer()
 
     def on_mount(self) -> None:
         self.board_widget.focus()
-
-    def refresh_rack(self) -> None:
-        self.query_one(RackWidget).refresh_tiles(self.rack)
 
     def action_toggle_suggestions(self) -> None:
         """Show or hide the suggestions sidebar."""
@@ -277,14 +264,9 @@ class ScrabbleApp(App):
         self.board_widget.place(char)
         self.board_widget.advance(vertical)
 
-    @on(Input.Submitted, "#rack-input")
+    @on(Input.Submitted, "#side-input")
     def on_letters_submitted(self, event: Input.Submitted) -> None:
-        letters = event.value.upper()
-        if not all(c.isalpha() or c == "*" for c in letters):
-            self.notify("Letters only (A-Z or * for joker)")
-            return
-        self.rack = list(letters)[:RACK_SIZE]
-        self.refresh_rack()
+        """Placeholder handler: dynamic suggestions come with the solver."""
         event.input.value = ""
         self.board_widget.focus()
 
@@ -298,7 +280,7 @@ class ScrabbleApp(App):
         if not isinstance(item, SuggestionItem):
             self.board_widget.clear_preview()
             return
-        self.board_widget.show_preview(item.word)
+        self.board_widget.show_preview(item.word, item.row, item.col, item.vertical)
 
 
 def main() -> None:

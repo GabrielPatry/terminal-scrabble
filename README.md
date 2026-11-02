@@ -48,9 +48,11 @@ The TUI is built with [Textual](https://textual.textualize.io/) and shows:
 - A 15x15 board as a plain grid of widgets: blank empty cells, tiles
   rendered as rounded, colored elements (`A`-`Z` letters, `*` joker)
 - A suggestions list on the right (placeholder words for now): navigate
-  with the arrow keys; the highlighted word is previewed on the board;
-  toggle the sidebar with `Ctrl+S`
-- A rack and letters input at the bottom
+  with the arrow keys; the highlighted word is overlaid on the board at
+  its position, on top of played letters; clicking a cell clears the
+  overlay; toggle the sidebar with `Ctrl+S`
+- A letters input (`ABC*`) at the bottom of the suggestions column,
+  ready for the solver to consume in a later version
 
 Type your letters in the input and press `Enter` to fill the rack. On the
 board: arrow keys move the cursor; typing a letter places it (lowercase

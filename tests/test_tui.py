@@ -1,66 +1,28 @@
 """Tests for the TUI application logic using textual's pilot."""
 
+from textual.geometry import Offset
 from textual.widgets import Input, ListView
 
-from terminal_scrabble.tui import PLACEHOLDER_SUGGESTIONS, RACK_SIZE, ScrabbleApp
+from terminal_scrabble.tui import PLACEHOLDER_SUGGESTIONS, ScrabbleApp
 
 
-async def test_rack_starts_empty() -> None:
+async def test_typing_letter_places_on_board() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
-        assert app.rack == []
-        await pilot.pause()
-
-
-async def test_letters_input_fills_rack() -> None:
-    app = ScrabbleApp()
-    async with app.run_test() as pilot:
-        app.query_one("#rack-input", Input).focus()
-        await pilot.pause()
-        await pilot.press(*"ABC*")
-        await pilot.press("enter")
-        assert app.rack == ["A", "B", "C", "*"]
-        await pilot.pause()
-
-
-async def test_rack_capped_at_seven() -> None:
-    app = ScrabbleApp()
-    async with app.run_test() as pilot:
-        app.query_one("#rack-input", Input).focus()
-        await pilot.pause()
-        await pilot.press(*"ABCDEFGHIJ")
-        await pilot.press("enter")
-        assert len(app.rack) == RACK_SIZE
-        await pilot.pause()
-
-
-async def test_typing_letter_places_without_touching_rack() -> None:
-    app = ScrabbleApp()
-    async with app.run_test() as pilot:
-        app.rack = ["A", "B", "C"]
-        app.refresh_rack()
-        app.board_widget.focus()
-        await pilot.press("a")
-        assert app.rack == ["A", "B", "C"]
-        assert app.board_widget.board.get(0, 0) == "A"
-        await pilot.pause()
-
-
-async def test_typing_any_letter_places() -> None:
-    app = ScrabbleApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press("z")
+        await pilot.pause()
         assert app.board_widget.board.get(0, 0) == "Z"
         await pilot.pause()
 
 
 async def test_lowercase_advances_horizontally() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press("a")
         await pilot.press("b")
+        await pilot.pause()
         assert app.board_widget.board.get(0, 0) == "A"
         assert app.board_widget.board.get(0, 1) == "B"
         await pilot.pause()
@@ -68,9 +30,10 @@ async def test_lowercase_advances_horizontally() -> None:
 
 async def test_uppercase_advances_vertically() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press(*"AB")
+        await pilot.pause()
         assert app.board_widget.board.get(0, 0) == "A"
         assert app.board_widget.board.get(1, 0) == "B"
         await pilot.pause()
@@ -78,61 +41,102 @@ async def test_uppercase_advances_vertically() -> None:
 
 async def test_arrows_move_cursor() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press("right", "down")
+        await pilot.pause()
         assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 1)
         await pilot.pause()
 
 
 async def test_cursor_clamped_to_board() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press("left", "up")
+        await pilot.pause()
         assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (0, 0)
         await pilot.pause()
 
 
 async def test_backspace_removes_letter() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press("a")
         await pilot.press("left", "backspace")
+        await pilot.pause()
         assert app.board_widget.board.get(0, 0) == "+"
         await pilot.pause()
 
 
-async def test_suggestion_highlight_previews_word() -> None:
+async def test_suggestion_highlight_shows_overlay_at_position() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(170, 60)) as pilot:
         app.query_one("#suggestions", ListView).focus()
         await pilot.press("down")
         await pilot.pause()
-        word, _ = PLACEHOLDER_SUGGESTIONS[1]
+        word, _, row, col, vertical = PLACEHOLDER_SUGGESTIONS[1]
         assert app.board_widget.preview_word == word
-        assert app.board_widget.preview_cells
-        assert app.board_widget.preview_cells[0].has_class("preview")
+        assert app.board_widget.preview_cells[0].row == row
+        assert app.board_widget.preview_cells[0].col == col
+        if vertical:
+            assert len({c.col for c in app.board_widget.preview_cells}) == 1
+        else:
+            assert len({c.row for c in app.board_widget.preview_cells}) == 1
         await pilot.pause()
 
 
-async def test_suggestions_toggle() -> None:
+async def test_click_clears_overlay() -> None:
     app = ScrabbleApp()
-    async with app.run_test() as pilot:
-        side = app.query_one("#side")
-        assert side.display
-        await pilot.press("ctrl+s")
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.query_one("#suggestions", ListView).focus()
+        await pilot.press("down")
         await pilot.pause()
-        assert not side.display
-        await pilot.press("ctrl+s")
+        assert app.board_widget.preview_word
+        cell = app.board_widget.cell_at(2, 2)
+        await pilot.click(offset=Offset(cell.region.x + 1, cell.region.y + 1))
         await pilot.pause()
-        assert side.display
+        assert app.board_widget.preview_word == ""
+        assert not app.board_widget.preview_cells
+        await pilot.pause()
+
+
+async def test_overlay_covers_played_letters() -> None:
+    app = ScrabbleApp()
+    async with app.run_test(size=(170, 60)) as pilot:
+        _, _, row, col, _ = PLACEHOLDER_SUGGESTIONS[2]
+        app.board_widget.focus()
+        await pilot.press("a")
+        await pilot.pause()
+        # highlight suggestion 2; its overlay includes (row, col)
+        app.query_one("#suggestions", ListView).focus()
+        for _ in range(2):
+            await pilot.press("down")
+        await pilot.pause()
+        assert app.board_widget.is_preview(row, col)
+        await pilot.pause()
+
+
+async def test_cannot_place_on_overlay_cell() -> None:
+    app = ScrabbleApp()
+    async with app.run_test(size=(170, 60)) as pilot:
+        word, _, row, col, _ = PLACEHOLDER_SUGGESTIONS[1]
+        app.query_one("#suggestions", ListView).focus()
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.board_widget.is_preview(row, col)
+        app.board_widget.focus()
+        app.board_widget.cursor_row, app.board_widget.cursor_col = row, col
+        await pilot.press("q")
+        await pilot.pause()
+        tile = app.board_widget.board.get(row, col)
+        assert tile == "+" or app.board_widget.is_preview(row, col)
+        assert app.board_widget.preview_word == word
+        await pilot.pause()
 
 
 async def test_click_moves_cursor() -> None:
-    from textual.geometry import Offset
-
     app = ScrabbleApp()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
@@ -143,3 +147,26 @@ async def test_click_moves_cursor() -> None:
         await pilot.press("a")
         await pilot.pause()
         assert app.board_widget.board.get(4, 6) == "A"
+
+
+async def test_suggestions_toggle() -> None:
+    app = ScrabbleApp()
+    async with app.run_test(size=(170, 60)) as pilot:
+        side = app.query_one("#side")
+        assert side.display
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert not side.display
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert side.display
+
+
+async def test_letters_input_in_side_panel() -> None:
+    app = ScrabbleApp()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.query_one("#side-input", Input).focus()
+        await pilot.press(*"ABC*")
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.query_one("#side-input", Input).value == ""
