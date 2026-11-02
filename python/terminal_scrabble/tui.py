@@ -8,7 +8,7 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
-from textual.events import Key
+from textual.events import Blur, Key
 from textual.message import Message
 from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, Static
 
@@ -175,6 +175,17 @@ class SuggestionItem(ListItem):
         self.vertical = vertical
 
 
+class SuggestionList(ListView):
+    """Suggestions list; its overlay exists only while it has focus."""
+
+    class Blurred(Message):
+        """Posted when the list loses focus, to clear the overlay."""
+
+    def on_blur(self, event: Blur) -> None:
+        event.stop()
+        self.post_message(self.Blurred())
+
+
 class ScrabbleApp(App):
     """Main application: board and toggleable suggestions panel."""
 
@@ -198,7 +209,7 @@ class ScrabbleApp(App):
                 yield self.board_widget
             with Vertical(id="side"):
                 yield Label("Suggestions", id="side-title")
-                yield ListView(
+                yield SuggestionList(
                     *(
                         SuggestionItem(word, score, row, col, vertical)
                         for word, score, row, col, vertical in PLACEHOLDER_SUGGESTIONS
@@ -240,13 +251,19 @@ class ScrabbleApp(App):
     def on_cell_clicked(self, event: Cell.Clicked) -> None:
         self.board_widget.focus()
 
+    @on(SuggestionList.Blurred)
+    def on_suggestions_blurred(self) -> None:
+        """The overlay only exists while the word list has focus."""
+        self.board_widget.clear_preview()
+
     @on(ListView.Highlighted, "#suggestions")
     def on_suggestion_highlighted(self, event: ListView.Highlighted) -> None:
         item = event.item
         if not isinstance(item, SuggestionItem):
             self.board_widget.clear_preview()
             return
-        self.board_widget.show_preview(item.word, item.row, item.col, item.vertical)
+        if event.control.has_focus:
+            self.board_widget.show_preview(item.word, item.row, item.col, item.vertical)
 
 
 def main() -> None:

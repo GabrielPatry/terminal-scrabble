@@ -118,22 +118,21 @@ async def test_overlay_covers_played_letters() -> None:
         await pilot.pause()
 
 
-async def test_cannot_place_on_overlay_cell() -> None:
+async def test_focusing_board_clears_overlay_before_typing() -> None:
     app = ScrabbleApp()
     async with app.run_test(size=(170, 60)) as pilot:
-        word, _, row, col, _ = PLACEHOLDER_SUGGESTIONS[1]
+        _, _, row, col, _ = PLACEHOLDER_SUGGESTIONS[1]
         app.query_one("#suggestions", ListView).focus()
         await pilot.press("down")
         await pilot.pause()
         assert app.board_widget.is_preview(row, col)
         app.board_widget.focus()
+        await pilot.pause()
+        assert not app.board_widget.is_preview(row, col)
         app.board_widget.cursor_row, app.board_widget.cursor_col = row, col
         await pilot.press("q")
         await pilot.pause()
-        tile = app.board_widget.board.get(row, col)
-        assert tile == "+" or app.board_widget.is_preview(row, col)
-        assert app.board_widget.preview_word == word
-        await pilot.pause()
+        assert app.board_widget.board.get(row, col) == "Q"
 
 
 async def test_click_moves_cursor() -> None:
@@ -170,3 +169,16 @@ async def test_letters_input_in_side_panel() -> None:
         await pilot.press("enter")
         await pilot.pause()
         assert app.query_one("#side-input", Input).value == ""
+
+
+async def test_overlay_clears_when_list_loses_focus() -> None:
+    app = ScrabbleApp()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.query_one("#suggestions", ListView).focus()
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.board_widget.preview_word
+        app.board_widget.focus()
+        await pilot.pause()
+        assert app.board_widget.preview_word == ""
+        assert not app.board_widget.preview_cells
