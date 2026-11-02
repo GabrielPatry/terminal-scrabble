@@ -9,6 +9,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.events import Key
+from textual.message import Message
 from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, Static
 
 from terminal_scrabble.grid import BOARD_SIZE, EMPTY, Board
@@ -31,10 +32,21 @@ class Cell(Static):
 
     can_focus = False
 
+    class Clicked(Message):
+        """Posted when the user clicks a cell."""
+
+        def __init__(self, row: int, col: int) -> None:
+            super().__init__()
+            self.row = row
+            self.col = col
+
     def __init__(self, row: int, col: int) -> None:
         super().__init__("", classes="cell")
         self.row = row
         self.col = col
+
+    def on_click(self) -> None:
+        self.post_message(self.Clicked(self.row, self.col))
 
     def set_tile(self, tile: str) -> None:
         self.add_class("tile")
@@ -72,6 +84,10 @@ class BoardGrid(Static):
 
     def on_mount(self) -> None:
         self.update_cursor(0, 0)
+
+    @on(Cell.Clicked)
+    def on_cell_clicked(self, event: Cell.Clicked) -> None:
+        self.update_cursor(event.row, event.col)
 
     @property
     def cells(self) -> list[Cell]:
@@ -171,7 +187,7 @@ class ScrabbleApp(App):
         layout: grid;
         grid-size: 15 15;
         grid-gutter: 0;
-        width: 90;
+        width: 105;
         height: 45;
     }
     .cell {
@@ -180,8 +196,11 @@ class ScrabbleApp(App):
         border: solid $primary-darken-1;
     }
     .cell.tile { border: round $accent; }
-    .cell.cursor { border: round $primary-lighten-1; }
-    .cell.preview { border: round $secondary; }
+    .cell.cursor { background: $primary; }
+    .cell.preview {
+        border: round $success;
+        color: $success;
+    }
     #rack-box {
         height: auto;
         width: 100%;
@@ -267,6 +286,10 @@ class ScrabbleApp(App):
         self.rack = list(letters)[:RACK_SIZE]
         self.refresh_rack()
         event.input.value = ""
+        self.board_widget.focus()
+
+    @on(Cell.Clicked)
+    def on_cell_clicked(self, event: Cell.Clicked) -> None:
         self.board_widget.focus()
 
     @on(ListView.Highlighted, "#suggestions")

@@ -128,3 +128,18 @@ async def test_suggestions_toggle() -> None:
         await pilot.press("ctrl+s")
         await pilot.pause()
         assert side.display
+
+
+async def test_click_moves_cursor() -> None:
+    from textual.geometry import Offset
+
+    app = ScrabbleApp()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        cell = app.board_widget.cell_at(4, 6)
+        await pilot.click(offset=Offset(cell.region.x + 1, cell.region.y + 1))
+        await pilot.pause()
+        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (4, 6)
+        await pilot.press("a")
+        await pilot.pause()
+        assert app.board_widget.board.get(4, 6) == "A"
