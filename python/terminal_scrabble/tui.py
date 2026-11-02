@@ -21,7 +21,7 @@ PLACEHOLDER_SUGGESTIONS = [
     ("JOKER", 15, 7, 7, True),
     ("BLIMP", 11, 12, 4, False),
     ("MYTH", 12, 2, 11, True),
-    ("QWERTY", 22, 14, 13, False),
+    ("QWERTY", 22, 14, 8, False),
 ]
 
 
@@ -133,6 +133,9 @@ class BoardGrid(Static):
         self.preview_word = word
         for i, char in enumerate(word):
             cell_row, cell_col = (row + i, col) if vertical else (row, col + i)
+            if not 0 <= cell_row < BOARD_SIZE or not 0 <= cell_col < BOARD_SIZE:
+                self.clear_preview()
+                return
             cell = self.cell_at(cell_row, cell_col)
             cell.add_class("preview")
             cell.update(char)
@@ -176,44 +179,7 @@ class ScrabbleApp(App):
     """Main application: board and toggleable suggestions panel."""
 
     TITLE = "terminal-scrabble"
-    CSS = """
-    Screen { layout: vertical; }
-    #body { layout: horizontal; height: 1fr; }
-    #board-area {
-        width: 1fr;
-        height: 1fr;
-        align: center middle;
-    }
-    #board {
-        layout: grid;
-        grid-size: 15 15;
-        grid-gutter: 0;
-        width: 105;
-        height: 45;
-    }
-    .cell {
-        content-align: center middle;
-        text-style: bold;
-        border: solid $primary-darken-1;
-    }
-    .cell.tile { border: round $accent; }
-    .cell.cursor { background: $primary; }
-    .cell.preview {
-        border: round $success;
-        color: $success;
-    }
-    #side {
-        width: 30;
-        height: 1fr;
-        layout: vertical;
-        padding: 0 1;
-        border-left: tall $boost;
-    }
-    #side-input { margin-top: 1; }
-    #side.hidden { display: none; }
-    #side-title { color: $text-muted; }
-    #suggestions { height: 1fr; }
-    """
+    CSS_PATH = "terminal_scrabble.tcss"
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+q", "quit", "Quit"),

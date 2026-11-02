@@ -22,6 +22,9 @@ build-backend = "maturin"
 [tool.maturin]
 python-source = "python"
 module-name = "terminal_scrabble._rust"
+include = [
+    { path = "python/terminal_scrabble/*.tcss", format = ["sdist", "wheel"] },
+]
 
 [tool.uv]
 cache-keys = [
