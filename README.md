@@ -118,6 +118,43 @@ The Rust extension (`terminal_scrabble._rust`) provides:
 
 3. **Scoring**: Calculates word scores based on letter values
 
+### 2D Board Solver
+
+`SolverDictionary` (Rust, described in `2D_SOLVER.md`) solves the real 2D
+board, not just the rack. The algorithm follows the steps of `2D_SOLVER.md`:
+
+1. the board is a fixed-length string, lines joined by a separator char
+   (`'+'` = no letter, `'*'` = wildcard tile already on the board);
+2. for each row and column, the empty cells adjacent to a tile are found;
+3. **one-letter placing investigation**: for each adjacent cell, the letters
+   whose segment through the cell is a dictionary word — checked in
+   constant time on the **nested-map** (trie) dictionary structure. This
+   yields two anchor grids: the *horizontal anchors* (row check, constraining
+   vertical words) and the *vertical anchors* (column check, constraining
+   horizontal words);
+4. **full resolution**: from each anchor, every dictionary word fitting the
+   free space is tried against the rack (jokers allowed), each placed tile
+   being validated by the anchor grid perpendicular to the word direction;
+5. plays are scored (main word + cross words, jokers score 0) and sorted
+   by score.
+
+```python
+from terminal_scrabble._rust import SolverDictionary
+
+solver = SolverDictionary("dictionnary.txt")
+# board as a fixed-length string, '|' between lines
+plays = solver.find_plays("+++I+|+HAL+|+AH++|+++++|+++++", "|", "ILTO", 0)
+for p in plays:
+    print(p.word, p.score, (p.row, p.col), "H" if p.horizontal else "V")
+```
+
+A marimo notebook walking through the algorithm with the example of
+`2D_SOLVER.md` lives in `notebooks/2d_solver.py`:
+
+```bash
+uv run marimo edit notebooks/2d_solver.py
+```
+
 ### Python CLI
 
 The Python CLI provides a simple command-line interface:
@@ -133,16 +170,20 @@ Run the full verification loop:
 uv sync && uv run ruff check . && uv run ty check . && uv run pytest
 ```
 
+The tests run against the small `test_dictionnary.txt` at the repository root
+(the example dictionary of `2D_SOLVER.md`), so no large dictionary file is
+needed. Rust unit tests run with `cargo test`.
+
 Or test the library directly:
 
 ```python
 from terminal_scrabble._rust import Dictionary
 
-d = Dictionary('dictionnary.txt')
-results = d.find_words('ABCDE')
+d = Dictionary("dictionnary.txt")
+results = d.find_words("ABCDE")
 
 for r in results:
-    print(f'{r.word} - {r.score} - jokers: {r.joker_positions}')
+    print(f"{r.word} - {r.score} - jokers: {r.joker_positions}")
 ```
 
 ## Performance

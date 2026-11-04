@@ -1,11 +1,18 @@
-//! Dictionary loading and the sorted lookup structures used by the 2D solver.
+//! Dictionary loading and the lookup structures used by the 2D solver.
 //!
-//! The [`WordIndex`] keeps the words in three forms so that the checks needed
-//! by the solver are dichotomic (binary search) instead of linear scans:
+//! Following the *Implementation* section of `2D_SOLVER.md`, the words are
+//! stored in a nested-map structure (a prefix trie): each node maps a letter
+//! to the next node, and a node reached after a full word is marked as one.
+//! Checking whether a word exists is then a chain of O(1) letter lookups, and
+//! a missing word is detected by indexing a missing child (the `None` of the
+//! spec's nested dictionaries). A node with no children plays the role of the
+//! "hashmap returning null regardless of the key" suggested in the spec.
+//!
+//! The [`WordIndex`] additionally keeps the words sorted, so that the checks
+//! needed by the full resolution are dichotomic (binary search) instead of
+//! linear scans:
 //! - lexicographically sorted words, for prefix search,
-//! - words bucketed by length, for "all words of length L" scans,
-//! - a suffix index (all suffixes of all words, sorted), so that
-//!   "is this segment a substring of some word" is a binary search.
+//! - words bucketed by length, for "all words of length L" scans.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -47,7 +54,77 @@ pub fn load_and_validate_dictionary(path: &str) -> io::Result<Vec<String>> {
     Ok(words)
 }
 
-/// Sorted dictionary with binary-search ("dichotomic") lookup structures.
+/// One level of the nested-map word structure: for each letter, the next
+/// level (or `None` when no word continues with that letter).
+#[derive(Default)]
+struct TrieNode {
+    children: [Option<Box<TrieNode>>; 26],
+    is_word: bool,
+}
+
+/// The dictionary as a nested-map (trie) structure: `full_map['A']['B']...`
+/// walks one node per letter, and a word exists when the walk ends on a node
+/// marked `is_word`. `'*'` in a lookup pattern matches any letter.
+pub struct WordTrie {
+    root: TrieNode,
+}
+
+impl TrieNode {
+    fn child(&self, c: char) -> Option<&TrieNode> {
+        match c {
+            'A'..='Z' => self.children[(c as u8 - b'A') as usize].as_deref(),
+            _ => None,
+        }
+    }
+
+    fn insert_child(&mut self, c: char) -> &mut TrieNode {
+        let i = (c as u8 - b'A') as usize;
+        self.children[i].get_or_insert_with(|| Box::default())
+    }
+
+    /// Does the sub-trie rooted here match `pattern[i..]`?
+    fn matches_from(&self, pattern: &[char], i: usize) -> bool {
+        if i == pattern.len() {
+            return self.is_word;
+        }
+        match pattern[i] {
+            '*' => self
+                .children
+                .iter()
+                .flatten()
+                .any(|child| child.matches_from(pattern, i + 1)),
+            c => self.child(c).is_some_and(|n| n.matches_from(pattern, i + 1)),
+        }
+    }
+}
+
+impl WordTrie {
+    /// Build the trie from validated (uppercase, alphabetic) words.
+    pub fn new(words: &[String]) -> Self {
+        let mut root = TrieNode::default();
+        for word in words {
+            let mut node = &mut root;
+            for c in word.chars() {
+                node = node.insert_child(c);
+            }
+            node.is_word = true;
+        }
+        Self { root }
+    }
+
+    /// Does `pattern` match a dictionary word, exactly (`'*'` = any letter)?
+    pub fn matches(&self, pattern: &[char]) -> bool {
+        self.root.matches_from(pattern, 0)
+    }
+
+    /// Does the dictionary contain `word`?
+    pub fn contains(&self, word: &str) -> bool {
+        self.matches(&word.chars().collect::<Vec<_>>())
+    }
+}
+
+/// Sorted dictionary with the trie and binary-search ("dichotomic") lookup
+/// structures needed by the solver.
 pub struct WordIndex {
     /// All words sorted lexicographically: prefix search via binary search.
     words_lex: Vec<String>,
@@ -55,10 +132,8 @@ pub struct WordIndex {
     words_by_len: Vec<String>,
     /// `len_start[l]` is the start offset of length-`l` words in `words_by_len`.
     len_start: Vec<usize>,
-    /// All suffixes of all words concatenated in one buffer.
-    suffix_buf: String,
-    /// Offsets into `suffix_buf`, sorted so the suffixes are lexicographic.
-    suffix_off: Vec<u32>,
+    /// The nested-map structure for constant-time word existence checks.
+    trie: WordTrie,
 }
 
 impl WordIndex {
@@ -70,13 +145,12 @@ impl WordIndex {
         let mut words_by_len = words;
         words_by_len.sort_unstable_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
         let len_start = build_len_start(&words_by_len);
-        let (suffix_buf, suffix_off) = build_suffix_index(&words_lex);
+        let trie = WordTrie::new(&words_lex);
         Self {
             words_lex,
             words_by_len,
             len_start,
-            suffix_buf,
-            suffix_off,
+            trie,
         }
     }
 
@@ -85,35 +159,15 @@ impl WordIndex {
         &self.words_lex
     }
 
-    /// Does some dictionary word contain `segment` as a substring?
-    pub fn has_substring(&self, segment: &str) -> bool {
-        if segment.is_empty() {
-            return true;
-        }
-        let buf = &self.suffix_buf;
-        let pos = self
-            .suffix_off
-            .partition_point(|&off| &buf[off as usize..] < segment);
-        pos < self.suffix_off.len() && buf[self.suffix_off[pos] as usize..].starts_with(segment)
+    /// Does the dictionary contain `word`? (one trie walk, O(len) lookups)
+    pub fn is_word(&self, word: &str) -> bool {
+        self.trie.contains(word)
     }
 
-    /// Wildcard-aware variant of [`WordIndex::has_substring`]: `'*'` in
-    /// `pattern` matches any letter. Falls back to a linear scan of the
-    /// suffix index only when the pattern actually contains a wildcard.
-    pub fn has_pattern(&self, pattern: &[char]) -> bool {
-        if !pattern.contains(&'*') {
-            let s: String = pattern.iter().collect();
-            return self.has_substring(&s);
-        }
-        let pat: Vec<u8> = pattern.iter().map(|&c| c as u8).collect();
-        self.suffix_off.iter().any(|&off| {
-            let suf = &self.suffix_buf[off as usize..];
-            suf.len() >= pat.len()
-                && suf.as_bytes()
-                    .iter()
-                    .zip(pat.iter())
-                    .all(|(&a, &p)| p == b'*' || a == p)
-        })
+    /// Does `pattern` match a dictionary word exactly, with `'*'` matching
+    /// any letter (used for board wildcard tiles)?
+    pub fn matches_pattern(&self, pattern: &[char]) -> bool {
+        self.trie.matches(pattern)
     }
 
     /// All dictionary words starting with `prefix` (dichotomic search).
@@ -174,24 +228,6 @@ fn build_len_start(by_len: &[String]) -> Vec<usize> {
     len_start
 }
 
-/// Concatenate every suffix of every word and sort the offsets so that the
-/// suffixes are in lexicographic order (a compact suffix array). Each suffix
-/// is terminated by a `'\0'` sentinel (smaller than any letter) so that a
-/// suffix can never match across a word boundary.
-fn build_suffix_index(words: &[String]) -> (String, Vec<u32>) {
-    let mut buf = String::new();
-    let mut off = Vec::new();
-    for w in words {
-        for i in 0..w.len() {
-            off.push(buf.len() as u32);
-            buf.push_str(&w[i..]);
-            buf.push('\0');
-        }
-    }
-    off.sort_unstable_by(|&a, &b| buf[a as usize..].cmp(&buf[b as usize..]));
-    (buf, off)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +247,20 @@ mod tests {
             "LE".to_string(),
             "JE".to_string(),
             "TU".to_string(),
+        ])
+    }
+
+    fn spec_index() -> WordIndex {
+        // the dictionary of 2D_SOLVER.md
+        WordIndex::new(vec![
+            "ABAC".to_string(),
+            "BAC".to_string(),
+            "BADE".to_string(),
+            "BEC".to_string(),
+            "CAB".to_string(),
+            "ABC".to_string(),
+            "AA".to_string(),
+            "AB".to_string(),
         ])
     }
 
@@ -241,31 +291,43 @@ mod tests {
     }
 
     #[test]
-    fn test_has_substring() {
+    fn test_is_word() {
         let idx = test_index();
-        assert!(idx.has_substring("HAL"));
-        assert!(idx.has_substring("TO"));
-        assert!(idx.has_substring("OTO"));
-        assert!(idx.has_substring("LIT"));
-        assert!(!idx.has_substring("LAH"));
-        assert!(!idx.has_substring("XYZ"));
-        assert!(idx.has_substring(""));
+        assert!(idx.is_word("HAL"));
+        assert!(idx.is_word("TOTO"));
+        assert!(idx.is_word("HALO"));
+        // prefixes of existing words are not words themselves
+        assert!(!idx.is_word("HA"));
+        assert!(!idx.is_word("HALOS"));
+        assert!(!idx.is_word("LAH"));
+        assert!(!idx.is_word("XYZ"));
+        assert!(!idx.is_word(""));
     }
 
     #[test]
-    fn test_has_pattern_without_wildcard_delegates() {
-        let idx = test_index();
-        assert!(idx.has_pattern(&['H', 'A', 'L']));
-        assert!(!idx.has_pattern(&['L', 'A', 'H']));
+    fn test_is_word_spec_dictionary() {
+        // 'ABAC' exists: the nested-map walk full_map['A']['B']['A']['C']
+        // ends on a word node; 'ABB' dies on a missing child
+        let idx = spec_index();
+        for w in ["ABAC", "BAC", "BADE", "BEC", "CAB", "ABC", "AA", "AB"] {
+            assert!(idx.is_word(w), "{w} should be a word");
+        }
+        assert!(!idx.is_word("ABA"));
+        assert!(!idx.is_word("AC"));
+        assert!(!idx.is_word("BC"));
+        assert!(!idx.is_word("ABACC"));
     }
 
     #[test]
-    fn test_has_pattern_with_wildcard() {
+    fn test_matches_pattern() {
         let idx = test_index();
-        assert!(idx.has_pattern(&['H', '*', 'L']));
-        assert!(idx.has_pattern(&['*', 'O', 'T', 'O']));
-        assert!(!idx.has_pattern(&['*', 'Z', 'Z']));
-        assert!(!idx.has_pattern(&['H', 'A', 'L', 'O', 'X']));
+        assert!(idx.matches_pattern(&['H', 'A', 'L']));
+        assert!(!idx.matches_pattern(&['L', 'A', 'H']));
+        // '*' matches any letter (board wildcard tiles)
+        assert!(idx.matches_pattern(&['H', '*', 'L']));
+        assert!(idx.matches_pattern(&['*', 'O', 'T', 'O']));
+        assert!(!idx.matches_pattern(&['*', 'Z', 'Z']));
+        assert!(!idx.matches_pattern(&['H', 'A', 'L', 'O', 'X']));
     }
 
     #[test]
@@ -321,26 +383,5 @@ mod tests {
         assert_eq!(ls[2], 1);
         assert_eq!(ls[3], 1);
         assert_eq!(ls[4], 2);
-    }
-
-    #[test]
-    fn test_build_suffix_index_sorted_and_sentinel_separated() {
-        let (buf, off) = build_suffix_index(&["AB".to_string(), "B".to_string()]);
-        let suffixes: Vec<&str> = off.iter().map(|&o| &buf[o as usize..]).collect();
-        // offsets are sorted lexicographically
-        let mut sorted = suffixes.clone();
-        sorted.sort_unstable();
-        assert_eq!(suffixes, sorted);
-        // "BB" is not a substring of any word: the sentinel prevents the
-        // suffix of "AB" from bleeding into the next word
-        let idx = WordIndex::new(vec!["AB".to_string(), "B".to_string()]);
-        assert!(idx.has_substring("AB"));
-        assert!(idx.has_substring("B"));
-        assert!(!idx.has_substring("BB"));
-        assert!(!idx.has_substring("BA"));
-        // suffixes of the same word must not concatenate either
-        let idx2 = WordIndex::new(vec!["HAL".to_string(), "HALO".to_string()]);
-        assert!(idx2.has_substring("HALO"));
-        assert!(!idx2.has_substring("HALA"));
     }
 }
