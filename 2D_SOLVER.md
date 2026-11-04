@@ -92,5 +92,56 @@ Thus the only thing we can do is placing an 'A' at position (0,2).
 
 A joker can be any letter, so it behave differently from other letters. If the player got one or more jokers, this is equivalent to have all letters available for the one letter investigation, but once played, it behave like a normal letter.
 
+## Implementation
+
+Reminder : our dictionnary is the following :
+
+ABAC
+BAC
+BADE
+BEC
+CAB
+ABC
+AA
+AB
+
+We will transform this into a representation allowing to check if a word exist with a constant time (O(1)).
+First we sort the dictionnary :
+
+AA 
+AB
+ABAC 
+ABC 
+BAC
+BADE 
+BEC 
+CAB
+
+We can define a first Dictionnary (or HashMap), storing the boolean value telling if there are some words with this letter at the first place.
+
+map_0 = {
+'A':true,
+'B':true,
+'C':true,
+'D':false,
+'E':false
+}
+
+ok, this is the principle, but actually we would like to know which letters are coming next. so instead of a boolean, maybe we can go with an HashMap or None type. and put hashmaps one in the other, ending up like this :
+
+full_map = {
+'A':{'A':{'A':null,'B':null,'C':null,'D':null,'E':null},'B':{'A':{'A':null,'B':null,'C':{'A':null,'B':null,'C':null,'D':null,'E':null},'D':null,'E':null},'B':null,'C':null,'D':null,'E':null}},
+'B':{... same idea than for 'A'},
+'C':{... same idea than for 'A'},
+'D':null, // these 2 are important as to ensure a word don't exist, at some point we will try to index a null value and handle the case.
+'E':null,
+}
+
+To clearly understand what happend here,  we nested dictionnaries, to tell which letter can follow the other : here 'ABAC' exist as `full_map['A']['B']['A']['B']` is itself a dictionnary and is not null. Of course we need to handle things properly to avoid trying to index null. This way to do it is however not the most memory efficient as we fill the ending hashmap. Maybe we could save space having a hashmap like object return null regardless of the key. In the described structure, we store NUM_WORDS * N_LETTERS keys.
+
+From this structure, we can check if a word exist quite fast. To find which word we can make with our letters given a position, we then just have to try out on each position.
+For instance on this position : '++(B)+(C)++', and assuming we have both 'B' and 'C' available, 'B' can be in either first, second, or third place in the word. 'C' can be in 1,2,3 (then 'B' is 1),4 ('B' is 2) or 5th ('B' is 3) place. anyway all we do if trying different possible starts, and take into account the constraints correctly.
+
+
 
 
