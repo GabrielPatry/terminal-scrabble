@@ -2,17 +2,14 @@
 //!
 //! Following the *Implementation* section of `2D_SOLVER.md`, the words are
 //! stored in a nested-map structure (a prefix trie): each node maps a letter
-//! to the next node, and a node reached after a full word is marked as one.
-//! Checking whether a word exists is then a chain of O(1) letter lookups, and
-//! a missing word is detected by indexing a missing child (the `None` of the
-//! spec's nested dictionaries). A node with no children plays the role of the
-//! "hashmap returning null regardless of the key" suggested in the spec.
+//! to the next node. A non-null entry only means that some word *starts*
+//! with the letters walked so far — it is a prefix matcher. To also answer
+//! "is this a full word?", the structure includes an end-of-sequence
+//! character ([`EOS`]) among the possible letters: `full_map['A']['B']['#']`
+//! exists exactly when `AB` is a word.
 //!
-//! The [`WordIndex`] additionally keeps the words sorted, so that the checks
-//! needed by the full resolution are dichotomic (binary search) instead of
-//! linear scans:
-//! - lexicographically sorted words, for prefix search,
-//! - words bucketed by length, for "all words of length L" scans.
+//! The [`WordIndex`] additionally buckets the words by length, so that the
+//! full resolution can scan "all words of length L" for each board range.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -54,22 +51,23 @@ pub fn load_and_validate_dictionary(path: &str) -> io::Result<Vec<String>> {
     Ok(words)
 }
 
-/// One level of the nested-map word structure: for each letter, the next
-/// level (or `None` when no word continues with that letter).
+/// Index of the end-of-sequence entry among the children of a node. The
+/// end-of-sequence character itself is any special char that is not a
+/// letter (`'#'` in `2D_SOLVER.md`); it is included among the possible
+/// letters of the nested map, so that a sequence is a full word exactly
+/// when its walk ends on an end-of-sequence entry.
+const EOS_IDX: usize = 26;
+
+/// One level of the nested-map structure: for each letter `A`-`Z` (plus the
+/// end-of-sequence char), the next level, or `None` when no word continues
+/// with that character — the `null` of the nested dictionaries of the spec.
 #[derive(Default)]
 struct TrieNode {
-    children: [Option<Box<TrieNode>>; 26],
-    is_word: bool,
-}
-
-/// The dictionary as a nested-map (trie) structure: `full_map['A']['B']...`
-/// walks one node per letter, and a word exists when the walk ends on a node
-/// marked `is_word`. `'*'` in a lookup pattern matches any letter.
-pub struct WordTrie {
-    root: TrieNode,
+    children: [Option<Box<TrieNode>>; 27],
 }
 
 impl TrieNode {
+    /// The next level for letter `c`, if some word continues with it.
     fn child(&self, c: char) -> Option<&TrieNode> {
         match c {
             'A'..='Z' => self.children[(c as u8 - b'A') as usize].as_deref(),
@@ -77,25 +75,26 @@ impl TrieNode {
         }
     }
 
-    fn insert_child(&mut self, c: char) -> &mut TrieNode {
-        let i = (c as u8 - b'A') as usize;
-        self.children[i].get_or_insert_with(|| Box::default())
-    }
-
-    /// Does the sub-trie rooted here match `pattern[i..]`?
+    /// Does the sub-trie rooted here match `pattern[i..]`, ending on an
+    /// end-of-sequence entry? `'*'` matches any letter.
     fn matches_from(&self, pattern: &[char], i: usize) -> bool {
         if i == pattern.len() {
-            return self.is_word;
+            return self.children[EOS_IDX].is_some();
         }
         match pattern[i] {
-            '*' => self
-                .children
+            '*' => self.children[..EOS_IDX]
                 .iter()
                 .flatten()
                 .any(|child| child.matches_from(pattern, i + 1)),
             c => self.child(c).is_some_and(|n| n.matches_from(pattern, i + 1)),
         }
     }
+}
+
+/// The dictionary as the nested-map structure of `2D_SOLVER.md`:
+/// `full_map['A']['B']...` walks one node per letter.
+pub struct WordTrie {
+    root: TrieNode,
 }
 
 impl WordTrie {
@@ -105,34 +104,48 @@ impl WordTrie {
         for word in words {
             let mut node = &mut root;
             for c in word.chars() {
-                node = node.insert_child(c);
+                node = node.children[(c as u8 - b'A') as usize].get_or_insert_with(Box::default);
             }
-            node.is_word = true;
+            // mark the end of the word with the end-of-sequence entry
+            node.children[EOS_IDX].get_or_insert_with(Box::default);
         }
-        Self { root }
+        WordTrie { root }
     }
 
-    /// Does `pattern` match a dictionary word, exactly (`'*'` = any letter)?
-    pub fn matches(&self, pattern: &[char]) -> bool {
-        self.root.matches_from(pattern, 0)
+    /// Does at least one word start with `prefix`? (the nested maps are
+    /// non-null — this is the prefix matching of the spec)
+    pub fn has_prefix(&self, prefix: &str) -> bool {
+        let mut node = &self.root;
+        for c in prefix.chars() {
+            match node.child(c) {
+                Some(next) => node = next,
+                None => return false,
+            }
+        }
+        true
     }
 
-    /// Does the dictionary contain `word`?
+    /// Is `word` a full dictionary word? (its walk ends on an EOS entry)
     pub fn contains(&self, word: &str) -> bool {
         self.matches(&word.chars().collect::<Vec<_>>())
     }
+
+    /// Does `pattern` match a full dictionary word, `'*'` standing for any
+    /// letter (used for the wildcard tiles already on the board)?
+    pub fn matches(&self, pattern: &[char]) -> bool {
+        self.root.matches_from(pattern, 0)
+    }
 }
 
-/// Sorted dictionary with the trie and binary-search ("dichotomic") lookup
-/// structures needed by the solver.
+/// The dictionary with the lookup structures needed by the solver.
 pub struct WordIndex {
-    /// All words sorted lexicographically: prefix search via binary search.
+    /// All words sorted lexicographically.
     words_lex: Vec<String>,
     /// All words sorted by (length, lexicographic): length buckets.
     words_by_len: Vec<String>,
     /// `len_start[l]` is the start offset of length-`l` words in `words_by_len`.
     len_start: Vec<usize>,
-    /// The nested-map structure for constant-time word existence checks.
+    /// The nested-map structure for the prefix and word existence checks.
     trie: WordTrie,
 }
 
@@ -159,25 +172,20 @@ impl WordIndex {
         &self.words_lex
     }
 
-    /// Does the dictionary contain `word`? (one trie walk, O(len) lookups)
+    /// Does at least one word start with `prefix`?
+    pub fn has_prefix(&self, prefix: &str) -> bool {
+        self.trie.has_prefix(prefix)
+    }
+
+    /// Is `word` a full dictionary word?
     pub fn is_word(&self, word: &str) -> bool {
         self.trie.contains(word)
     }
 
-    /// Does `pattern` match a dictionary word exactly, with `'*'` matching
-    /// any letter (used for board wildcard tiles)?
+    /// Does `pattern` match a full dictionary word, with `'*'` matching any
+    /// letter (used for the wildcard tiles already on the board)?
     pub fn matches_pattern(&self, pattern: &[char]) -> bool {
         self.trie.matches(pattern)
-    }
-
-    /// All dictionary words starting with `prefix` (dichotomic search).
-    pub fn words_with_prefix(&self, prefix: &str) -> Vec<String> {
-        let start = self.words_lex.partition_point(|w| w.as_str() < prefix);
-        let mut end = start;
-        while end < self.words_lex.len() && self.words_lex[end].starts_with(prefix) {
-            end += 1;
-        }
-        self.words_lex[start..end].to_vec()
     }
 
     /// All words of exactly `length` letters.
@@ -186,21 +194,8 @@ impl WordIndex {
         &self.words_by_len[lo..hi]
     }
 
-    /// Absolute range in `words_by_len` of the words of `length` letters that
-    /// start with `prefix` (dichotomic search inside the length bucket).
-    pub fn prefix_range_in_bucket(&self, length: usize, prefix: &str) -> (usize, usize) {
-        let (lo, hi) = self.len_range(length);
-        let bucket = &self.words_by_len[lo..hi];
-        let start = lo + bucket.partition_point(|w| w.as_str() < prefix);
-        let mut end = start;
-        while end < hi && self.words_by_len[end].starts_with(prefix) {
-            end += 1;
-        }
-        (start, end)
-    }
-
     /// Absolute range in `words_by_len` of all words of `length` letters.
-    pub fn len_range(&self, length: usize) -> (usize, usize) {
+    fn len_range(&self, length: usize) -> (usize, usize) {
         if length + 1 >= self.len_start.len() {
             let end = self.words_by_len.len();
             return (end, end);
@@ -232,24 +227,6 @@ fn build_len_start(by_len: &[String]) -> Vec<usize> {
 mod tests {
     use super::*;
 
-    fn test_index() -> WordIndex {
-        WordIndex::new(vec![
-            "HAL".to_string(),
-            "HAT".to_string(),
-            "HALO".to_string(),
-            "IL".to_string(),
-            "ILL".to_string(),
-            "LIT".to_string(),
-            "TOTO".to_string(),
-            "LO".to_string(),
-            "TO".to_string(),
-            "LA".to_string(),
-            "LE".to_string(),
-            "JE".to_string(),
-            "TU".to_string(),
-        ])
-    }
-
     fn spec_index() -> WordIndex {
         // the dictionary of 2D_SOLVER.md
         WordIndex::new(vec![
@@ -265,18 +242,9 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_word_valid() {
+    fn test_validate_word() {
         assert_eq!(validate_word("hello", 0).unwrap(), Some("HELLO".to_string()));
-    }
-
-    #[test]
-    fn test_validate_word_empty() {
-        assert_eq!(validate_word("", 0).unwrap(), None);
-        assert_eq!(validate_word("   ", 0).unwrap(), None);
-    }
-
-    #[test]
-    fn test_validate_word_invalid() {
+        assert_eq!(validate_word("  ", 0).unwrap(), None);
         assert!(validate_word("hello123", 0).is_err());
     }
 
@@ -291,88 +259,55 @@ mod tests {
     }
 
     #[test]
-    fn test_is_word() {
-        let idx = test_index();
-        assert!(idx.is_word("HAL"));
-        assert!(idx.is_word("TOTO"));
-        assert!(idx.is_word("HALO"));
-        // prefixes of existing words are not words themselves
-        assert!(!idx.is_word("HA"));
-        assert!(!idx.is_word("HALOS"));
-        assert!(!idx.is_word("LAH"));
-        assert!(!idx.is_word("XYZ"));
-        assert!(!idx.is_word(""));
+    fn test_has_prefix() {
+        let idx = spec_index();
+        // non-null nested maps only mean the prefix exists
+        assert!(idx.has_prefix("")); // the root always exists
+        assert!(idx.has_prefix("AB")); // AB, ABAC, ABC
+        assert!(idx.has_prefix("ABA")); // ABAC
+        assert!(idx.has_prefix("ABAC")); // ABAC itself
+        assert!(idx.has_prefix("B"));
+        assert!(!idx.has_prefix("ABB")); // no word starts with ABB
+        assert!(!idx.has_prefix("ABACC"));
+        assert!(!idx.has_prefix("D"));
     }
 
     #[test]
-    fn test_is_word_spec_dictionary() {
-        // 'ABAC' exists: the nested-map walk full_map['A']['B']['A']['C']
-        // ends on a word node; 'ABB' dies on a missing child
+    fn test_is_word() {
         let idx = spec_index();
+        // a word exists when its walk ends on an end-of-sequence entry:
+        // full_map['A']['B']['#'] exists, so AB is a word...
         for w in ["ABAC", "BAC", "BADE", "BEC", "CAB", "ABC", "AA", "AB"] {
             assert!(idx.is_word(w), "{w} should be a word");
         }
+        // ...but full_map['A']['B']['A'] is non-null while ABA is not a word
         assert!(!idx.is_word("ABA"));
         assert!(!idx.is_word("AC"));
         assert!(!idx.is_word("BC"));
         assert!(!idx.is_word("ABACC"));
+        assert!(!idx.is_word(""));
     }
 
     #[test]
     fn test_matches_pattern() {
-        let idx = test_index();
-        assert!(idx.matches_pattern(&['H', 'A', 'L']));
-        assert!(!idx.matches_pattern(&['L', 'A', 'H']));
+        let idx = spec_index();
+        assert!(idx.matches_pattern(&['A', 'B', 'A', 'C']));
+        assert!(!idx.matches_pattern(&['A', 'B', 'A']));
         // '*' matches any letter (board wildcard tiles)
-        assert!(idx.matches_pattern(&['H', '*', 'L']));
-        assert!(idx.matches_pattern(&['*', 'O', 'T', 'O']));
-        assert!(!idx.matches_pattern(&['*', 'Z', 'Z']));
-        assert!(!idx.matches_pattern(&['H', 'A', 'L', 'O', 'X']));
-    }
-
-    #[test]
-    fn test_words_with_prefix() {
-        let idx = test_index();
-        assert_eq!(idx.words_with_prefix("TO"), vec!["TO", "TOTO"]);
-        assert_eq!(idx.words_with_prefix("HA"), vec!["HAL", "HALO", "HAT"]);
-        assert!(idx.words_with_prefix("ZZ").is_empty());
-        assert_eq!(idx.words_with_prefix(""), idx.words().to_vec());
+        assert!(idx.matches_pattern(&['A', '*', 'A', 'C']));
+        assert!(idx.matches_pattern(&['*', 'A', 'C']));
+        assert!(!idx.matches_pattern(&['*', 'B', 'B']));
+        assert!(!idx.matches_pattern(&['A', 'B', 'A', 'C', 'X']));
     }
 
     #[test]
     fn test_bucket() {
-        let idx = test_index();
-        assert_eq!(idx.bucket(2).len(), 7);
-        assert!(idx.bucket(2).contains(&"IL".to_string()));
-        assert_eq!(idx.bucket(3), vec!["HAL", "HAT", "ILL", "LIT"]);
+        let idx = spec_index();
+        assert_eq!(idx.bucket(2), vec!["AA", "AB"]);
+        assert_eq!(idx.bucket(3), vec!["ABC", "BAC", "BEC", "CAB"]);
+        assert_eq!(idx.bucket(4), vec!["ABAC", "BADE"]);
         assert!(idx.bucket(1).is_empty());
         assert!(idx.bucket(99).is_empty());
-    }
-
-    #[test]
-    fn test_prefix_range_in_bucket() {
-        let idx = test_index();
-        let (lo, hi) = idx.prefix_range_in_bucket(4, "TO");
-        assert_eq!(&idx.words_by_len[lo..hi], &["TOTO".to_string()]);
-        let (lo, hi) = idx.prefix_range_in_bucket(3, "HA");
-        assert_eq!(
-            &idx.words_by_len[lo..hi],
-            &["HAL".to_string(), "HAT".to_string()]
-        );
-        let (lo, hi) = idx.prefix_range_in_bucket(2, "ZZ");
-        assert_eq!(lo, hi);
-    }
-
-    #[test]
-    fn test_len_range() {
-        let idx = test_index();
-        let (lo, hi) = idx.len_range(2);
-        assert_eq!(hi - lo, 7);
-        let (lo, hi) = idx.len_range(4);
-        assert_eq!(
-            &idx.words_by_len[lo..hi],
-            &["HALO".to_string(), "TOTO".to_string()]
-        );
     }
 
     #[test]

@@ -59,7 +59,8 @@ def test_adjacent_positions() -> None:
 
 
 def test_is_word(solver: SolverDictionary) -> None:
-    # one walk of the nested-map structure per lookup
+    # a word exists when its walk of the nested map ends on the
+    # end-of-sequence entry: full_map['A']['B']['#'] exists
     for word in ("ABAC", "BAC", "BADE", "BEC", "CAB", "ABC", "AA", "AB"):
         assert solver.is_word(word)
     # prefixes of real words are not words themselves
@@ -70,10 +71,15 @@ def test_is_word(solver: SolverDictionary) -> None:
     assert not solver.is_word("")
 
 
-def test_words_with_prefix(solver: SolverDictionary) -> None:
-    assert solver.words_with_prefix("AB") == ["AB", "ABAC", "ABC"]
-    assert solver.words_with_prefix("ZZZZZ") == []
-    assert all(w.startswith("BA") for w in solver.words_with_prefix("BA"))
+def test_has_prefix(solver: SolverDictionary) -> None:
+    # a non-null walk only means the prefix exists (ABAC, ABC start with AB)
+    assert solver.has_prefix("AB")
+    assert solver.has_prefix("ABA")  # ABAC starts with ABA
+    assert solver.has_prefix("ABAC")
+    assert solver.has_prefix("")
+    assert not solver.has_prefix("ABB")
+    assert not solver.has_prefix("ABACC")
+    assert not solver.has_prefix("D")
 
 
 def test_one_letter_placements(solver: SolverDictionary) -> None:

@@ -137,7 +137,18 @@ full_map = {
 'E':null,
 }
 
-To clearly understand what happend here,  we nested dictionnaries, to tell which letter can follow the other : here 'ABAC' exist as `full_map['A']['B']['A']['B']` is itself a dictionnary and is not null. Of course we need to handle things properly to avoid trying to index null. This way to do it is however not the most memory efficient as we fill the ending hashmap. Maybe we could save space having a hashmap like object return null regardless of the key. In the described structure, we store NUM_WORDS * N_LETTERS keys.
+To clearly understand what happend here,  we nested dictionnaries, to tell which letter can follow the other.
+
+Important subtlety (correcting my first description): `full_map['A']['B']` being not null does NOT mean that 'AB' is a word. It only means that at least one word starts with 'AB' (here 'ABAC' and 'ABC'). As such, the nested dictionnaries only give us a prefix matcher with O(1) complexity per letter.
+
+To also know if a sequence is a full word, we introduce an 'end of sequence' character : any special char that is not already used (let's note it '#'), and we include it in the possible letters. Then `full_map['A']['B']['#']` is not null if and only if 'AB' is a word. So :
+
+- checking if a word exist = walking the nested dictionnaries letter by letter, then checking the '#' entry exists
+- checking if a prefix exist = the same walk, only checking we never index a null
+
+For instance 'ABAC' is a word as `full_map['A']['B']['A']['C']['#']` exists, while 'ABA' is not : there is no '#' entry in `full_map['A']['B']['A']`, even if `full_map['A']['B']['A']['C']` is not null. And 'ABB' does not exist at all as `full_map['A']['B']['B']` is null.
+
+Of course we need to handle things properly to avoid trying to index null. This way to do it is however not the most memory efficient as we fill the ending hashmap. Maybe we could save space having a hashmap like object return null regardless of the key. In the described structure, we store NUM_WORDS * N_LETTERS keys.
 
 From this structure, we can check if a word exist quite fast. To find which word we can make with our letters given a position, we then just have to try out on each position.
 For instance on this position : '++(B)+(C)++', and assuming we have both 'B' and 'C' available, 'B' can be in either first, second, or third place in the word. 'C' can be in 1,2,3 (then 'B' is 1),4 ('B' is 2) or 5th ('B' is 3) place. anyway all we do if trying different possible starts, and take into account the constraints correctly.

@@ -165,41 +165,6 @@ fn mark_line(
     }
 }
 
-/// The `n x n` grid of the letters placeable on each line of the grid, as
-/// `mark(p, letter)` callbacks on a boolean letter matrix.
-fn line_letter_grid(
-    grid: &Grid2D,
-    candidates: &[char],
-    index: &WordIndex,
-    horizontal: bool,
-) -> Vec<[bool; 26]> {
-    let n = grid.size;
-    let mut ok = vec![[false; 26]; n * n];
-    for i in 0..n {
-        let line = if horizontal { grid.row(i) } else { grid.col(i) };
-        mark_line(&line, candidates, index, |p, li| {
-            let (r, c) = if horizontal { (i, p) } else { (p, i) };
-            ok[r * n + c][li] = true;
-        });
-    }
-    ok
-}
-
-/// Boolean letter matrix as an `n x n` grid of sorted letter strings.
-fn letters_grid(n: usize, ok: Vec<[bool; 26]>) -> Vec<Vec<String>> {
-    let mut out = vec![vec![String::new(); n]; n];
-    for r in 0..n {
-        for c in 0..n {
-            for li in 0..26 {
-                if ok[r * n + c][li] {
-                    out[r][c].push((b'A' + li as u8) as char);
-                }
-            }
-        }
-    }
-    out
-}
-
 /// Step 3 of `2D_SOLVER.md`: the one-letter placing investigation, producing
 /// the two anchor grids of the spec. On an empty board, the center cell of
 /// both grids gets every candidate letter (the first word must cover it).
@@ -220,9 +185,38 @@ pub fn compute_anchor_grids(
             vertical: out,
         };
     }
-    let horizontal = letters_grid(n, line_letter_grid(grid, &candidates, index, true));
-    let vertical = letters_grid(n, line_letter_grid(grid, &candidates, index, false));
-    AnchorGrids { horizontal, vertical }
+    AnchorGrids {
+        horizontal: anchor_grid(grid, &candidates, index, true),
+        vertical: anchor_grid(grid, &candidates, index, false),
+    }
+}
+
+/// The `n x n` grid of the letters placeable on each line (rows when
+/// `horizontal`, columns otherwise), as sorted letter strings.
+fn anchor_grid(
+    grid: &Grid2D,
+    candidates: &[char],
+    index: &WordIndex,
+    horizontal: bool,
+) -> Vec<Vec<String>> {
+    let n = grid.size;
+    let mut ok = vec![[false; 26]; n * n];
+    for i in 0..n {
+        let line = if horizontal { grid.row(i) } else { grid.col(i) };
+        mark_line(&line, candidates, index, |p, li| {
+            let (r, c) = if horizontal { (i, p) } else { (p, i) };
+            ok[r * n + c][li] = true;
+        });
+    }
+    let letters = |cell: usize| -> String {
+        (0..26)
+            .filter(|&li| ok[cell][li])
+            .map(|li| (b'A' + li as u8) as char)
+            .collect()
+    };
+    (0..n)
+        .map(|r| (0..n).map(|c| letters(r * n + c)).collect())
+        .collect()
 }
 
 /// Per-cell adjacency, per direction: `row[r][c]` is true when a tile sits
@@ -296,19 +290,6 @@ fn valid_ends(line: &[char], p: usize) -> Vec<usize> {
     (p..n)
         .filter(|&e| e == n - 1 || line[e + 1] == EMPTY)
         .collect()
-}
-
-/// Leading run of fixed letters (A-Z) at the start of the range; stops at the
-/// first empty or wildcard cell. Used as the dichotomic search prefix.
-fn fixed_prefix(line: &[char], s: usize, e: usize) -> String {
-    let mut prefix = String::new();
-    for i in s..=e {
-        match line[i] {
-            c @ 'A'..='Z' => prefix.push(c),
-            _ => break,
-        }
-    }
-    prefix
 }
 
 /// Match the free letters of a candidate word against the rack, using jokers
@@ -431,9 +412,8 @@ fn check_word(
     })
 }
 
-/// Try every dictionary word of the right length for the range `[s, e]` of a
-/// line, using a dichotomic prefix search when the range starts with fixed
-/// letters.
+/// Try every dictionary word of the right length for the range `[s, e]` of
+/// a line; `check_word` rejects the ones that do not fit.
 #[allow(clippy::too_many_arguments)]
 fn try_range(
     grid: &Grid2D,
@@ -459,15 +439,7 @@ fn try_range(
         return;
     }
     let bucket = index.bucket(len);
-    let prefix = fixed_prefix(line, s, e);
-    let (lo, hi) = if prefix.is_empty() {
-        (0, bucket.len())
-    } else {
-        let (a, b) = index.prefix_range_in_bucket(len, &prefix);
-        let base = index.len_range(len).0;
-        (a - base, b - base)
-    };
-    for wi in lo..hi {
+    for wi in 0..bucket.len() {
         if let Some(play) = check_word(
             grid,
             anchors,
@@ -740,9 +712,10 @@ impl SolverDictionary {
         self.index.is_word(&word.to_uppercase())
     }
 
-    /// All dictionary words starting with `prefix` (dichotomic search).
-    pub fn words_with_prefix(&self, prefix: String) -> Vec<String> {
-        self.index.words_with_prefix(&prefix.to_uppercase())
+    /// Does at least one dictionary word start with `prefix`? (one walk of
+    /// the nested map — a non-null walk, see 2D_SOLVER.md)
+    pub fn has_prefix(&self, prefix: String) -> bool {
+        self.index.has_prefix(&prefix.to_uppercase())
     }
 
     /// Empty positions of `line` adjacent to at least one tile
@@ -987,14 +960,6 @@ mod tests {
         assert_eq!(valid_ends(&line, 4), vec![5, 6, 7]);
         assert_eq!(valid_starts(&line, 1), vec![0, 1]);
         assert_eq!(valid_ends(&line, 6), vec![6, 7]);
-    }
-
-    #[test]
-    fn test_fixed_prefix() {
-        let line: Vec<char> = "++AB+C++".chars().collect();
-        assert_eq!(fixed_prefix(&line, 2, 5), "AB");
-        assert_eq!(fixed_prefix(&line, 4, 5), "");
-        assert_eq!(fixed_prefix(&line, 0, 3), "");
     }
 
     #[test]
