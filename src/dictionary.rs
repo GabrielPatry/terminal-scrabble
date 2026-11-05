@@ -194,6 +194,25 @@ impl WordIndex {
         &self.words_by_len[lo..hi]
     }
 
+    /// All the dictionary words that can be built from the multiset
+    /// `letters`, using at most `jokers` wildcards for the missing letters.
+    /// Returns each word with the indices played as jokers (empty when
+    /// none). The search is a depth-first walk of the nested-map structure:
+    /// at each level we descend with every letter still available in the
+    /// rack — or with a joker when the rack has none left — so each word
+    /// uses as few jokers as possible and is found exactly once.
+    pub fn find_words(&self, letters: &[char], jokers: usize) -> Vec<(String, Vec<usize>)> {
+        let mut counts = [0usize; 26];
+        for &c in letters {
+            if c.is_ascii_uppercase() {
+                counts[(c as u8 - b'A') as usize] += 1;
+            }
+        }
+        let mut out = Vec::new();
+        find_from(&self.trie.root, &mut counts, jokers, &mut Vec::new(), &mut out);
+        out
+    }
+
     /// Absolute range in `words_by_len` of all words of `length` letters.
     fn len_range(&self, length: usize) -> (usize, usize) {
         if length + 1 >= self.len_start.len() {
@@ -201,6 +220,46 @@ impl WordIndex {
             return (end, end);
         }
         (self.len_start[length], self.len_start[length + 1])
+    }
+}
+
+/// Depth-first search over the trie from `node`: record the word ending
+/// here (if any), then descend with every usable letter. `word` accumulates
+/// the walked letters with a flag telling whether each one was played as a
+/// joker.
+fn find_from(
+    node: &TrieNode,
+    counts: &mut [usize; 26],
+    jokers: usize,
+    word: &mut Vec<(char, bool)>,
+    out: &mut Vec<(String, Vec<usize>)>,
+) {
+    if node.children[EOS_IDX].is_some() {
+        let text: String = word.iter().map(|&(c, _)| c).collect();
+        let joker_positions: Vec<usize> = word
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(_, j))| j)
+            .map(|(i, _)| i)
+            .collect();
+        out.push((text, joker_positions));
+    }
+    for li in 0..26 {
+        let Some(child) = node.children[li].as_deref() else {
+            continue;
+        };
+        let c = (b'A' + li as u8) as char;
+        if counts[li] > 0 {
+            counts[li] -= 1;
+            word.push((c, false));
+            find_from(child, counts, jokers, word, out);
+            word.pop();
+            counts[li] += 1;
+        } else if jokers > 0 {
+            word.push((c, true));
+            find_from(child, counts, jokers - 1, word, out);
+            word.pop();
+        }
     }
 }
 
@@ -226,6 +285,7 @@ fn build_len_start(by_len: &[String]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     fn spec_index() -> WordIndex {
         // the dictionary of 2D_SOLVER.md
@@ -308,6 +368,55 @@ mod tests {
         assert_eq!(idx.bucket(4), vec!["ABAC", "BADE"]);
         assert!(idx.bucket(1).is_empty());
         assert!(idx.bucket(99).is_empty());
+    }
+
+    #[test]
+    fn test_find_words_respects_letter_counts() {
+        let idx = spec_index();
+        let found = idx.find_words(&['A', 'B', 'C'], 0);
+        let words: HashSet<&str> = found.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(words, HashSet::from(["ABC", "BAC", "CAB", "AB"]));
+        // ABAC needs two A's and the rack only has one; AA needs two
+        assert!(!words.contains("ABAC"));
+        assert!(!words.contains("AA"));
+        assert!(found.iter().all(|(_, j)| j.is_empty()));
+    }
+
+    #[test]
+    fn test_find_words_jokers_fill_the_missing_letters() {
+        let idx = spec_index();
+        let found = idx.find_words(&['A', 'B', 'C'], 1);
+        let by_word: HashMap<&str, &[usize]> =
+            found.iter().map(|(w, j)| (w.as_str(), j.as_slice())).collect();
+        // one joker completes ABAC (second A), BEC (E) and AA (second A);
+        // all the rack-only words are still found, without jokers
+        assert_eq!(by_word["ABAC"], &[2]);
+        assert_eq!(by_word["BEC"], &[1]);
+        assert_eq!(by_word["AA"], &[1]);
+        assert_eq!(by_word["AB"], &[] as &[usize]);
+        assert_eq!(by_word["ABC"], &[] as &[usize]);
+        assert_eq!(found.len(), 7);
+    }
+
+    #[test]
+    fn test_find_words_jokers_only() {
+        let idx = spec_index();
+        // enough jokers build the whole dictionary, each word found once
+        let found = idx.find_words(&[], 5);
+        let words: HashSet<&str> = found.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(words.len(), 8);
+        assert_eq!(found.len(), 8);
+        // with an empty rack, every letter of BADE is played as a joker
+        let bade = found.iter().find(|(w, _)| w == "BADE").unwrap();
+        assert_eq!(bade.1, vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn test_find_words_nothing_formable() {
+        let idx = spec_index();
+        assert!(idx.find_words(&[], 0).is_empty());
+        assert!(idx.find_words(&['Z'], 0).is_empty());
+        assert!(idx.find_words(&['Z'], 1).is_empty());
     }
 
     #[test]

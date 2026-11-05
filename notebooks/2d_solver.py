@@ -117,6 +117,32 @@ def _(mo, solver):
 
 
 @app.cell
+def _(mo, real_dict, real_solver, solver):
+    # The rack-only search shares the nested-map dictionary with the board
+    # solver: find_words walks the trie with the available letters, using
+    # jokers ('*') for the missing ones. Demonstrated on the full dictionary
+    # when present, else on the test dictionary.
+    demo = real_solver if real_solver is not None else solver
+    source = real_dict.name if real_solver is not None else "test_dictionnary.txt"
+    letters = "ABCDE" if real_solver is not None else "ABC*"
+    found = demo.find_words(letters)
+    top = [
+        {"word": r.word, "score": r.score, "jokers": r.joker_positions}
+        for r in found[:15]
+    ]
+    mo.md(
+        f"""
+        ### 3. Simple word search
+
+        `find_words("{letters}")` on `{source}`: **{len(found)}** words
+        formable, best score first (top 15 shown). Each result is a
+        `ScoredWord` exposing `word`, `score` and `joker_positions`.
+        """
+    )
+    mo.ui.table(top, selection=None)
+
+
+@app.cell
 def _():
     # Step 3: the board as a fixed-length string, lines joined by '|'.
     GRID = "+++A+|+ABAC|+AA++|++C++|+++++"
@@ -130,7 +156,7 @@ def _(GRID, SEP, mo, solver):
     rows = solver.parse_grid(GRID, SEP)
     mo.md(
         f"""
-        ### 3. The board
+        ### 4. The board
 
         `{GRID}` with separator `{SEP!r}` parses into {len(rows)} rows:
 
@@ -149,7 +175,7 @@ def _(mo, solver):
     spec_adj = solver.adjacent_positions(line)
     mo.md(
         f"""
-        ### 4. Adjacent positions
+        ### 5. Adjacent positions
 
         `adjacent_positions("{line}")` -> `{spec_adj}`
 
@@ -168,7 +194,7 @@ def _(GRID, SEP, mo, solver):
     rendered = solver.render_placements(GRID, SEP, "ABCDE", 0)
     mo.md(
         f"""
-        ### 5. One-letter placing investigation (rack `ABCDE`, 0 jokers)
+        ### 6. One-letter placing investigation (rack `ABCDE`, 0 jokers)
 
         ```
         {rendered}
@@ -207,7 +233,7 @@ def _(GRID, SEP, mo, play_rows, solver):
     plays = solver.find_plays(GRID, SEP, "ABCDE", 0)
     mo.md(
         f"""
-        ### 6. Full resolution: {len(plays)} plays (rack `ABCDE`)
+        ### 7. Full resolution: {len(plays)} plays (rack `ABCDE`)
 
         Both plays place the same single `A` at (0, 2) and score
         `AA + ABAC = 2 + 8 = 10` (main word + cross word). Each `Play` exposes
@@ -225,7 +251,7 @@ def _(GRID, SEP, mo, play_rows, solver):
     joker_plays = solver.find_plays(GRID, SEP, "", 1)
     mo.md(
         """
-        ### 7. With 1 joker (empty rack)
+        ### 8. With 1 joker (empty rack)
 
         The `A` at (0, 2) is played as a joker: it scores 0 in the main word
         and in the cross word, so both plays lose one point.
@@ -235,11 +261,11 @@ def _(GRID, SEP, mo, play_rows, solver):
 
 
 @app.cell
-def _(mo, play_rows, real_solver):
+def _(mo, play_rows, real_dict, real_solver):
     # The same solver on a real 15x15 board (the `Board` model from the TUI),
     # serialized as a fixed-length string with '|' separators.
     if real_solver is None:
-        mo.md("### 8. Real 15x15 board\n\nSkipped: `dictionnary.txt` not found.")
+        mo.md("### 9. Real 15x15 board\n\nSkipped: `dictionnary.txt` not found.")
     else:
         from terminal_scrabble.grid import Board
 
@@ -249,26 +275,36 @@ def _(mo, play_rows, real_solver):
         flat = board.to_string()
         grid15 = "|".join(flat[i : i + 15] for i in range(0, len(flat), 15))
         plays15 = real_solver.find_plays(grid15, "|", "ILTO", 0)
-        best = plays15[0]
-        cells = [list(r) for r in real_solver.parse_grid(grid15, "|")]
-        for r, c, ch in best.placed:
-            cells[r][c] = ch.lower()  # new tiles in lowercase
-        overlay = "\n".join(" ".join(row) for row in cells)
-        mo.md(
-            f"""
-            ### 8. Real 15x15 board
+        if not plays15:
+            mo.md(
+                f"""
+                ### 9. Real 15x15 board
 
-            `HAL` at row 7, rack `ILTO`: {len(plays15)} plays. Best play:
-            `{best.word}` (score {best.score}) at ({best.row},{best.col})
-            {"horizontal" if best.horizontal else "vertical"}, new tiles in
-            lowercase:
+                `HAL` at row 7, rack `ILTO`: no playable word in
+                `{real_dict.name}`.
+                """
+            )
+        else:
+            best = plays15[0]
+            cells = [list(r) for r in real_solver.parse_grid(grid15, "|")]
+            for r, c, ch in best.placed:
+                cells[r][c] = ch.lower()  # new tiles in lowercase
+            overlay = "\n".join(" ".join(row) for row in cells)
+            mo.md(
+                f"""
+                ### 9. Real 15x15 board
 
-            ```
-            {overlay}
-            ```
-            """
-        )
-        mo.ui.table(play_rows(plays15[:15]), selection=None)
+                `HAL` at row 7, rack `ILTO`: {len(plays15)} plays. Best play:
+                `{best.word}` (score {best.score}) at ({best.row},{best.col})
+                {"horizontal" if best.horizontal else "vertical"}, new tiles
+                in lowercase:
+
+                ```
+                {overlay}
+                ```
+                """
+            )
+            mo.ui.table(play_rows(plays15[:15]), selection=None)
 
 
 if __name__ == "__main__":

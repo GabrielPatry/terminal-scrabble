@@ -26,6 +26,7 @@ use pyo3::prelude::*;
 
 use crate::dictionary::{load_and_validate_dictionary, WordIndex};
 use crate::get_letter_value;
+use crate::ScoredWord;
 use crate::grid2d::{adjacent_positions, Grid2D, EMPTY, WILDCARD};
 
 /// A possible play: a dictionary word placed on the board, with its score.
@@ -682,6 +683,15 @@ pub fn render_anchor_grids(grid: &Grid2D, anchors: &AnchorGrids) -> String {
     )
 }
 
+/// Scrabble score of a word, its joker positions scoring 0.
+fn word_score(word: &str, joker_positions: &[usize]) -> u32 {
+    word.chars()
+        .enumerate()
+        .filter(|(i, _)| !joker_positions.contains(i))
+        .map(|(_, c)| get_letter_value(c))
+        .sum()
+}
+
 /// Dictionary with the lookup structures needed by the 2D solver.
 #[pyclass]
 pub struct SolverDictionary {
@@ -705,6 +715,32 @@ impl SolverDictionary {
     #[getter]
     pub fn words(&self) -> Vec<String> {
         self.index.words().to_vec()
+    }
+
+    /// All the words that can be built from `letters` (A-Z, plus `'*'`
+    /// jokers), best score first — the rack-only search, walking the
+    /// nested-map dictionary with the available letters.
+    pub fn find_words(&self, letters: String) -> Vec<ScoredWord> {
+        let mut rack = Vec::new();
+        let mut jokers = 0;
+        for c in letters.to_uppercase().chars() {
+            if c == WILDCARD {
+                jokers += 1;
+            } else if c.is_ascii_uppercase() {
+                rack.push(c);
+            }
+        }
+        let mut results: Vec<ScoredWord> = self
+            .index
+            .find_words(&rack, jokers)
+            .into_iter()
+            .map(|(word, joker_positions)| {
+                let score = word_score(&word, &joker_positions);
+                ScoredWord::new(word, score, joker_positions)
+            })
+            .collect();
+        results.sort_unstable_by(|a, b| b.score.cmp(&a.score));
+        results
     }
 
     /// Does the dictionary contain `word`? (one walk of the nested map)
@@ -1124,6 +1160,14 @@ mod tests {
             .map(|p| (p.horizontal, p.row, p.col, p.word.clone()))
             .collect();
         assert_eq!(keys.len(), plays.len());
+    }
+
+    #[test]
+    fn test_word_score() {
+        // joker positions score 0
+        assert_eq!(word_score("ABAC", &[]), 8);
+        assert_eq!(word_score("ABAC", &[2]), 7);
+        assert_eq!(word_score("AA", &[1]), 1);
     }
 
     #[test]

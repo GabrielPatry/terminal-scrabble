@@ -103,25 +103,22 @@ terminal-scrabble/
 
 ### Rust Library
 
-The Rust extension (`terminal_scrabble._rust`) provides:
+The Rust extension (`terminal_scrabble._rust`) exposes a single
+`SolverDictionary` class, backed by the nested-map (trie) structure of
+`2D_SOLVER.md`:
 
-1. **Dictionary**: Loads and validates dictionary files
-   - Checks that each line contains only alphabetic characters
-   - Converts words to uppercase
-   - Stores words in memory
-
-2. **Word Matching**: Efficient algorithm to find valid words
-   - Sorts letters in each word
-   - Uses two-pointer technique to match against input letters
-   - Handles jokers by allowing "skips" when checking
-   - Tracks joker positions for output display
-
-3. **Scoring**: Calculates word scores based on letter values
+1. **Loading**: validates dictionary files (alphabetic lines only,
+   uppercased, deduplicated)
+2. **`find_words(letters)`**: the rack-only search — a depth-first walk of
+   the trie with the available letters, `'*'` jokers filling the missing
+   ones (each word found once, with as few jokers as possible), scored and
+   sorted best first
+3. **`find_plays(grid, ...)`**: the 2D board solver (next section)
 
 ### 2D Board Solver
 
-`SolverDictionary` (Rust, described in `2D_SOLVER.md`) solves the real 2D
-board, not just the rack. The algorithm follows the steps of `2D_SOLVER.md`:
+`SolverDictionary` also solves the real 2D board, not just the rack.
+The algorithm follows the steps of `2D_SOLVER.md`:
 
 1. the board is a fixed-length string, lines joined by a separator char
    (`'+'` = no letter, `'*'` = wildcard tile already on the board);
@@ -177,9 +174,9 @@ needed. Rust unit tests run with `cargo test`.
 Or test the library directly:
 
 ```python
-from terminal_scrabble._rust import Dictionary
+from terminal_scrabble._rust import SolverDictionary
 
-d = Dictionary("dictionnary.txt")
+d = SolverDictionary("dictionnary.txt")
 results = d.find_words("ABCDE")
 
 for r in results:
@@ -188,9 +185,10 @@ for r in results:
 
 ## Performance
 
-The dictionary contains 411,429 words. The matching algorithm is optimized with:
-- Early length checks to skip impossible words
-- Sorted letters for efficient comparison
-- Two-pointer technique for O(n) matching per word
+The dictionary contains 411,429 words. Both searches walk the nested-map
+structure only where the dictionary actually continues, so the whole
+dictionary is never scanned linearly:
+- `find_words` visits only the trie nodes reachable from the rack letters
+- `find_plays` scans only the length buckets fitting each board range
 
-On a typical system, finding words for 7 letters takes approximately 1-2 seconds.
+On a typical system, finding words for 7 letters takes a fraction of a second.
