@@ -10,10 +10,11 @@
 //!      in a horizontal segment, constraining the **vertical** words,
 //!    - the *vertical anchors* grid (column check): letters that can appear
 //!      in a vertical segment, constraining the **horizontal** words,
-//! 4. full resolution: for each playable position, find the free space and
-//!    every dictionary word that fits it given the rack (and jokers), every
-//!    placed tile being validated by the anchor grid perpendicular to the
-//!    word direction,
+//! 4. full resolution: each line is resolved by a single grouped walk of
+//!    the nested map — one walk per word start consumes the line cell by
+//!    cell and finds every fitting word at once (all lengths), each placed
+//!    tile being validated by the anchor grid perpendicular to the word
+//!    direction,
 //! 5. score each retained play and sort by score.
 //!
 //! Jokers: with `jokers > 0` the one-letter investigation assumes any letter
@@ -24,7 +25,7 @@ use std::collections::HashSet;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::dictionary::{load_and_validate_dictionary, WordIndex};
+use crate::dictionary::{load_and_validate_dictionary, rack_counts, TrieNode, WordIndex};
 use crate::get_letter_value;
 use crate::ScoredWord;
 use crate::grid2d::{adjacent_positions, Grid2D, EMPTY, WILDCARD};
@@ -118,6 +119,21 @@ fn parse_rack(rack: &str) -> Result<Vec<char>, String> {
     }
     letters.sort_unstable();
     Ok(letters)
+}
+
+/// Validate a radical (a board window): letters `A`-`Z` at their index,
+/// `'+'` free slots and `'*'` wildcard tiles, uppercased.
+fn parse_radical(radical: &str) -> Result<Vec<char>, String> {
+    radical
+        .chars()
+        .map(|c| {
+            let u = c.to_ascii_uppercase();
+            match u {
+                'A'..='Z' | EMPTY | WILDCARD => Ok(u),
+                _ => Err(format!("invalid radical cell {c:?}")),
+            }
+        })
+        .collect()
 }
 
 /// Candidate letters for the one-letter investigation: the (deduplicated)
@@ -239,303 +255,303 @@ fn adjacency_grids(grid: &Grid2D) -> (Vec<Vec<bool>>, Vec<Vec<bool>>) {
     (row, col)
 }
 
-/// Playable positions of a line (the seeds of the full resolution): the
-/// cells where the one-letter investigation found at least one placeable
-/// letter, in either anchor grid. Every play of the spec's full resolution
-/// grows from such an anchor. On an empty board the center cell is the only
-/// seed.
-fn anchors_for_line(
-    grid: &Grid2D,
-    anchors: &AnchorGrids,
-    horizontal: bool,
-    line_idx: usize,
-) -> Vec<usize> {
+/// The cells where the one-letter investigation found a placeable letter in
+/// either anchor grid: every play must cover at least one of them (on an
+/// empty board, the center cell is the only one).
+fn seed_grid(grid: &Grid2D, anchors: &AnchorGrids) -> Vec<Vec<bool>> {
     let n = grid.size;
-    let mut seeds = Vec::new();
-    for p in 0..n {
-        let (r, c) = if horizontal {
-            (line_idx, p)
-        } else {
-            (p, line_idx)
-        };
-        if !anchors.horizontal[r][c].is_empty() || !anchors.vertical[r][c].is_empty() {
-            seeds.push(p);
-        }
-    }
-    if !grid.has_letters() {
-        let (cr, cc) = grid.center();
-        let center_pos = if horizontal {
-            (line_idx == cr).then_some(cc)
-        } else {
-            (line_idx == cc).then_some(cr)
-        };
-        if let Some(p) = center_pos {
-            seeds.push(p);
-        }
-    }
-    seeds
-}
-
-/// Valid range starts at or before `p`: the cell before the start must be
-/// empty (or the board edge), so the placed word is not silently extended.
-fn valid_starts(line: &[char], p: usize) -> Vec<usize> {
-    (0..=p)
-        .filter(|&s| s == 0 || line[s - 1] == EMPTY)
-        .collect()
-}
-
-/// Valid range ends at or after `p`: the cell after the end must be empty
-/// (or the board edge).
-fn valid_ends(line: &[char], p: usize) -> Vec<usize> {
-    let n = line.len();
-    (p..n)
-        .filter(|&e| e == n - 1 || line[e + 1] == EMPTY)
-        .collect()
-}
-
-/// Match the free letters of a candidate word against the rack, using jokers
-/// for the missing ones. Returns the word indices played as jokers.
-fn match_free_letters(
-    free: &[(usize, char)],
-    rack: &[char],
-    jokers: usize,
-) -> Option<Vec<usize>> {
-    let mut sorted: Vec<(usize, char)> = free.to_vec();
-    sorted.sort_unstable_by(|a, b| a.1.cmp(&b.1));
-    let mut ri = 0usize;
-    let mut jokers_used = 0usize;
-    let mut joker_positions = Vec::new();
-    for &(wi, ch) in &sorted {
-        let mut found = false;
-        while ri < rack.len() {
-            if rack[ri] == ch {
-                found = true;
-                ri += 1;
-                break;
-            }
-            if rack[ri] < ch {
-                ri += 1;
-            } else {
-                break;
-            }
-        }
-        if !found {
-            if jokers_used < jokers {
-                jokers_used += 1;
-                joker_positions.push(wi);
-                found = true;
-            }
-        }
-        if !found {
-            return None;
-        }
-    }
-    joker_positions.sort_unstable();
-    Some(joker_positions)
-}
-
-/// Check one candidate word against a range of a line; build the `Play` when
-/// every fixed cell matches, every placed letter lying next to a tile in the
-/// perpendicular direction is a valid anchor, and the rack (plus jokers)
-/// supplies the free letters.
-#[allow(clippy::too_many_arguments)]
-fn check_word(
-    grid: &Grid2D,
-    anchors: &AnchorGrids,
-    adjacency: &(Vec<Vec<bool>>, Vec<Vec<bool>>),
-    rack: &[char],
-    jokers: usize,
-    horizontal: bool,
-    line_idx: usize,
-    line: &[char],
-    s: usize,
-    word: &str,
-) -> Option<Play> {
-    let (row_adj, col_adj) = adjacency;
-    let chars: Vec<char> = word.chars().collect();
-    let mut free: Vec<(usize, char)> = Vec::new();
-    for (k, &wc) in chars.iter().enumerate() {
-        let i = s + k;
-        let (r, c) = if horizontal {
-            (line_idx, i)
-        } else {
-            (i, line_idx)
-        };
-        match line[i] {
-            EMPTY => {
-                // cross-word constraint: the letter must be a valid anchor of
-                // the perpendicular direction, when that direction has a tile
-                // next to the cell
-                let (cross_adj, cross_anchors) = if horizontal {
-                    (&col_adj[r][c], &anchors.vertical[r][c])
-                } else {
-                    (&row_adj[r][c], &anchors.horizontal[r][c])
-                };
-                if *cross_adj && !cross_anchors.contains(wc) {
-                    return None;
-                }
-                free.push((k, wc));
-            }
-            WILDCARD => {}
-            cell => {
-                if cell != wc {
-                    return None;
-                }
-            }
-        }
-    }
-    let joker_positions = match_free_letters(&free, rack, jokers)?;
-    let placed: Vec<(usize, usize, char)> = free
-        .iter()
-        .map(|&(k, ch)| {
-            let i = s + k;
-            if horizontal {
-                (line_idx, i, ch)
-            } else {
-                (i, line_idx, ch)
-            }
+    (0..n)
+        .map(|r| {
+            (0..n)
+                .map(|c| {
+                    !anchors.horizontal[r][c].is_empty() || !anchors.vertical[r][c].is_empty()
+                })
+                .collect()
         })
-        .collect();
-    let (row, col) = if horizontal {
-        (line_idx, s)
-    } else {
-        (s, line_idx)
-    };
-    let score = score_play(grid, horizontal, line_idx, s, &chars, &joker_positions);
-    Some(Play {
-        word: word.to_string(),
-        score,
-        row,
-        col,
-        horizontal,
-        joker_positions,
-        placed,
-    })
+        .collect()
 }
 
-/// Try every dictionary word of the right length for the range `[s, e]` of
-/// a line; `check_word` rejects the ones that do not fit.
-#[allow(clippy::too_many_arguments)]
-fn try_range(
-    grid: &Grid2D,
-    anchors: &AnchorGrids,
-    adjacency: &(Vec<Vec<bool>>, Vec<Vec<bool>>),
-    rack: &[char],
-    jokers: usize,
-    index: &WordIndex,
-    horizontal: bool,
+/// One line (row or column) of the board, resolved by a single grouped walk
+/// of the nested-map dictionary: instead of restarting a word search for
+/// every position, the walk starts at each valid word start and consumes the
+/// line cell by cell, descending only where the dictionary continues. Every
+/// word that can be placed there — all lengths at once — falls out of one
+/// walk.
+struct LineWalk<'a> {
+    grid: &'a Grid2D,
+    index: &'a WordIndex,
+    /// The line being walked.
+    line: &'a [char],
+    /// Row number when horizontal, column number when vertical.
     line_idx: usize,
-    line: &[char],
-    s: usize,
-    e: usize,
-    seen: &mut HashSet<(bool, usize, usize, String)>,
-    plays: &mut Vec<Play>,
-) {
-    let len = e - s + 1;
-    if len < 2 {
-        return;
-    }
-    let empty_count = (s..=e).filter(|&i| line[i] == EMPTY).count();
-    if empty_count == 0 || empty_count > rack.len() + jokers {
-        return;
-    }
-    let bucket = index.bucket(len);
-    for wi in 0..bucket.len() {
-        if let Some(play) = check_word(
-            grid,
-            anchors,
-            adjacency,
-            rack,
-            jokers,
-            horizontal,
-            line_idx,
-            line,
-            s,
-            &bucket[wi],
-        ) {
-            if seen.insert((horizontal, line_idx, s, play.word.clone())) {
-                plays.push(play);
+    /// True when the line is a row.
+    horizontal: bool,
+    /// The anchor grid perpendicular to the line: the letters allowed on the
+    /// cells next to a tile in that direction.
+    cross_anchors: &'a [Vec<String>],
+    /// Per-cell adjacency in the perpendicular direction.
+    cross_adj: &'a [Vec<bool>],
+    /// The cells where a play may connect (see `seed_grid`).
+    seeds: &'a [Vec<bool>],
+    /// Rack letter counts and remaining jokers.
+    rack: [usize; 26],
+    jokers: usize,
+    /// Walk state: the word built so far, which of its letters were played
+    /// as jokers, the tiles it placed and the seeds its window covers.
+    word: Vec<char>,
+    joker_flags: Vec<bool>,
+    placed: Vec<(usize, char)>,
+    seeds_seen: usize,
+    /// The plays found by the walk.
+    plays: Vec<Play>,
+}
+
+impl<'a> LineWalk<'a> {
+    /// Walk the line from every valid start and collect the plays. A word
+    /// cannot begin right after a tile, and a start is only worth walking
+    /// when the line still holds a seed ahead: every play must cover one.
+    fn collect(&mut self) {
+        let n = self.line.len();
+        let mut seed_ahead = vec![false; n + 1];
+        for i in (0..n).rev() {
+            let (r, c) = self.coords(i);
+            seed_ahead[i] = self.seeds[r][c] || seed_ahead[i + 1];
+        }
+        for s in 0..n {
+            if (s == 0 || self.line[s - 1] == EMPTY) && seed_ahead[s] {
+                self.word.clear();
+                self.joker_flags.clear();
+                self.placed.clear();
+                self.seeds_seen = 0;
+                self.walk(self.index.trie().root(), s, s);
             }
         }
     }
+
+    /// The grid coordinates of position `i` on the line.
+    fn coords(&self, i: usize) -> (usize, usize) {
+        if self.horizontal {
+            (self.line_idx, i)
+        } else {
+            (i, self.line_idx)
+        }
+    }
+
+    /// Depth-first walk: `node` is the trie node reached by the word built
+    /// from cells `s..i` of the line. Record a play whenever the word can
+    /// validly end here, then try to consume cell `i`.
+    fn walk(&mut self, node: &'a TrieNode, s: usize, i: usize) {
+        // the word ends at cell i-1: valid when the next cell is empty (or
+        // the line ends), it placed at least one tile, and its window
+        // covers a seed
+        if self.word.len() >= 2
+            && node.is_word()
+            && (i == self.line.len() || self.line[i] == EMPTY)
+            && !self.placed.is_empty()
+            && self.seeds_seen > 0
+        {
+            self.record(s);
+        }
+        if i == self.line.len() {
+            return;
+        }
+        let (r, c) = self.coords(i);
+        match self.line[i] {
+            EMPTY => self.walk_free(node, s, i, r, c),
+            // wildcard tile: any letter fits, no tile is placed
+            WILDCARD => {
+                for li in 0..26 {
+                    let letter = (b'A' + li as u8) as char;
+                    if let Some(child) = node.child(letter) {
+                        self.word.push(letter);
+                        self.joker_flags.push(false);
+                        self.enter(r, c);
+                        self.walk(child, s, i + 1);
+                        self.leave(r, c);
+                        self.joker_flags.pop();
+                        self.word.pop();
+                    }
+                }
+            }
+            fixed => {
+                if let Some(child) = node.child(fixed) {
+                    self.word.push(fixed);
+                    self.enter(r, c);
+                    self.walk(child, s, i + 1);
+                    self.leave(r, c);
+                    self.word.pop();
+                }
+            }
+        }
+    }
+
+    /// Consume an empty cell: try every letter allowed there — from the rack
+    /// when we still hold it, as a joker otherwise — and always within the
+    /// letters the perpendicular anchor grid allows next to a tile.
+    fn walk_free(&mut self, node: &'a TrieNode, s: usize, i: usize, r: usize, c: usize) {
+        let anchored = self.cross_adj[r][c];
+        for li in 0..26 {
+            let letter = (b'A' + li as u8) as char;
+            if anchored && !self.cross_anchors[r][c].contains(letter) {
+                continue;
+            }
+            let Some(child) = node.child(letter) else {
+                continue;
+            };
+            let as_joker = self.rack[li] == 0;
+            if as_joker {
+                if self.jokers == 0 {
+                    continue;
+                }
+                self.jokers -= 1;
+            } else {
+                self.rack[li] -= 1;
+            }
+            self.word.push(letter);
+            self.joker_flags.push(as_joker);
+            self.placed.push((i - s, letter));
+            self.enter(r, c);
+            self.walk(child, s, i + 1);
+            self.leave(r, c);
+            self.placed.pop();
+            self.joker_flags.pop();
+            self.word.pop();
+            if as_joker {
+                self.jokers += 1;
+            } else {
+                self.rack[li] += 1;
+            }
+        }
+    }
+
+    /// Enter cell `(r, c)`: count it when the window covers a seed there.
+    fn enter(&mut self, r: usize, c: usize) {
+        self.seeds_seen += self.seeds[r][c] as usize;
+    }
+
+    /// Leave cell `(r, c)`, undoing `enter`.
+    fn leave(&mut self, r: usize, c: usize) {
+        self.seeds_seen -= self.seeds[r][c] as usize;
+    }
+
+    /// Record the play for the word built so far, placed at `s`.
+    fn record(&mut self, s: usize) {
+        let word: String = self.word.iter().collect();
+        let joker_positions: Vec<usize> = self
+            .joker_flags
+            .iter()
+            .enumerate()
+            .filter(|&(_, &j)| j)
+            .map(|(k, _)| k)
+            .collect();
+        let placed: Vec<(usize, usize, char)> = self
+            .placed
+            .iter()
+            .map(|&(k, ch)| {
+                let i = s + k;
+                if self.horizontal {
+                    (self.line_idx, i, ch)
+                } else {
+                    (i, self.line_idx, ch)
+                }
+            })
+            .collect();
+        let score = score_play(self.grid, self.horizontal, self.line_idx, s, &self.word, &joker_positions);
+        let (row, col) = if self.horizontal {
+            (self.line_idx, s)
+        } else {
+            (s, self.line_idx)
+        };
+        self.plays.push(Play {
+            score,
+            row,
+            col,
+            horizontal: self.horizontal,
+            joker_positions,
+            placed,
+            word,
+        });
+    }
 }
 
-/// Explore every playable position of one line (row or column).
-#[allow(clippy::too_many_arguments)]
+/// Resolve one line of the board with a single grouped walk of the
+/// dictionary.
 fn collect_line_plays(
     grid: &Grid2D,
     anchors: &AnchorGrids,
     adjacency: &(Vec<Vec<bool>>, Vec<Vec<bool>>),
+    seeds: &[Vec<bool>],
     rack: &[char],
     jokers: usize,
     index: &WordIndex,
     horizontal: bool,
     line_idx: usize,
     line: &[char],
-    seen: &mut HashSet<(bool, usize, usize, String)>,
-    plays: &mut Vec<Play>,
-) {
-    for p in anchors_for_line(grid, anchors, horizontal, line_idx) {
-        for s in valid_starts(line, p) {
-            for e in valid_ends(line, p) {
-                try_range(
-                    grid,
-                    anchors,
-                    adjacency,
-                    rack,
-                    jokers,
-                    index,
-                    horizontal,
-                    line_idx,
-                    line,
-                    s,
-                    e,
-                    seen,
-                    plays,
-                );
-            }
-        }
-    }
+) -> Vec<Play> {
+    let (row_adj, col_adj) = adjacency;
+    let mut walk = LineWalk {
+        grid,
+        index,
+        line,
+        line_idx,
+        horizontal,
+        cross_anchors: if horizontal {
+            &anchors.vertical
+        } else {
+            &anchors.horizontal
+        },
+        cross_adj: if horizontal { col_adj } else { row_adj },
+        seeds,
+        rack: rack_counts(rack),
+        jokers,
+        word: Vec::new(),
+        joker_flags: Vec::new(),
+        placed: Vec::new(),
+        seeds_seen: 0,
+        plays: Vec::new(),
+    };
+    walk.collect();
+    walk.plays
 }
 
 /// Steps 3-5 of `2D_SOLVER.md`: all playable words on the board with their
-/// scores, sorted by score (descending) then by word.
+/// scores, sorted by score (descending) then by word. Each line is resolved
+/// by one grouped walk of the nested-map dictionary per word start, so the
+/// dictionary is never scanned word by word.
 pub fn solve_board(grid: &Grid2D, rack: &[char], jokers: usize, index: &WordIndex) -> Vec<Play> {
     let anchors = compute_anchor_grids(grid, rack, jokers, index);
     let adjacency = adjacency_grids(grid);
-    let mut seen: HashSet<(bool, usize, usize, String)> = HashSet::new();
+    let seeds = seed_grid(grid, &anchors);
     let mut plays = Vec::new();
     for r in 0..grid.size {
         let line = grid.row(r);
-        collect_line_plays(
+        plays.extend(collect_line_plays(
             grid,
             &anchors,
             &adjacency,
+            &seeds,
             rack,
             jokers,
             index,
             true,
             r,
             &line,
-            &mut seen,
-            &mut plays,
-        );
+        ));
     }
     for c in 0..grid.size {
         let line = grid.col(c);
-        collect_line_plays(
+        plays.extend(collect_line_plays(
             grid,
             &anchors,
             &adjacency,
+            &seeds,
             rack,
             jokers,
             index,
             false,
             c,
             &line,
-            &mut seen,
-            &mut plays,
-        );
+        ));
     }
     plays.sort_unstable_by(|a, b| b.score.cmp(&a.score).then_with(|| a.word.cmp(&b.word)));
     plays
@@ -573,6 +589,10 @@ fn cross_run(
 
 /// Score a play: the main word plus every perpendicular cross word formed
 /// through a newly placed tile. Jokers and board wildcards score 0.
+///
+/// No board copy is needed: a cross word only runs over tiles that were
+/// already on the board (the other tiles of the play sit along the word,
+/// not across it), so the original grid is read directly.
 fn score_play(
     grid: &Grid2D,
     horizontal: bool,
@@ -581,38 +601,28 @@ fn score_play(
     word: &[char],
     joker_positions: &[usize],
 ) -> u32 {
-    let n = grid.size;
-    let mut cells = grid.cells.clone();
-    let mut joker_cells: HashSet<(usize, usize)> = HashSet::new();
-    for (k, &ch) in word.iter().enumerate() {
+    /// Value of the word cell `k`: the tile already on the board when there
+    /// is one (wildcards score 0), else the placed letter (0 as a joker).
+    let cell_value = |k: usize| -> u32 {
         let (r, c) = if horizontal {
             (line_idx, start + k)
         } else {
             (start + k, line_idx)
         };
-        if grid.get(r, c) == EMPTY {
-            cells[r * n + c] = ch;
-            if joker_positions.contains(&k) {
-                joker_cells.insert((r, c));
+        match grid.get(r, c) {
+            EMPTY => {
+                if joker_positions.contains(&k) {
+                    0
+                } else {
+                    get_letter_value(word[k])
+                }
             }
-        }
-    }
-    let value_at = |r: usize, c: usize| -> u32 {
-        if joker_cells.contains(&(r, c)) || grid.get(r, c) == WILDCARD {
-            0
-        } else {
-            get_letter_value(cells[r * n + c])
+            WILDCARD => 0,
+            fixed => get_letter_value(fixed),
         }
     };
-    let mut total = 0u32;
-    for k in 0..word.len() {
-        let (r, c) = if horizontal {
-            (line_idx, start + k)
-        } else {
-            (start + k, line_idx)
-        };
-        total += value_at(r, c);
-    }
+    let mut total = (0..word.len()).map(cell_value).sum();
+    // cross words through the newly placed tiles
     let (dr, dc) = if horizontal { (1isize, 0isize) } else { (0isize, 1isize) };
     for k in 0..word.len() {
         let (r, c) = if horizontal {
@@ -623,9 +633,19 @@ fn score_play(
         if grid.get(r, c) != EMPTY {
             continue;
         }
-        let run = cross_run(n, &cells, r, c, dr, dc);
+        let run = cross_run(grid.size, &grid.cells, r, c, dr, dc);
         if !run.is_empty() {
-            total += value_at(r, c) + run.iter().map(|&(rr, cc)| value_at(rr, cc)).sum::<u32>();
+            total += cell_value(k)
+                + run
+                    .iter()
+                    .map(|&(rr, cc)| {
+                        if grid.get(rr, cc) == WILDCARD {
+                            0
+                        } else {
+                            get_letter_value(grid.get(rr, cc))
+                        }
+                    })
+                    .sum::<u32>();
         }
     }
     total
@@ -741,6 +761,40 @@ impl SolverDictionary {
             .collect();
         results.sort_unstable_by(|a, b| b.score.cmp(&a.score));
         results
+    }
+
+    /// All the radicals that can be built from `letters` (A-Z) with at most
+    /// `jokers` wildcards: every sequence the player can assemble that at
+    /// least one dictionary word starts with. One grouped walk of the
+    /// nested map finds them all at once.
+    pub fn find_radicals(&self, letters: String, jokers: usize) -> PyResult<Vec<String>> {
+        let rack = parse_rack(&letters).map_err(|e| PyErr::new::<PyValueError, _>(e))?;
+        Ok(self.index.find_radicals(&rack, jokers))
+    }
+
+    /// All the words having `radical` as their fixed letters, best score
+    /// first: `radical` is a board window — letters `A`-`Z` must appear at
+    /// their index, `'+'` cells are free slots filled from `letters` (with
+    /// `jokers` wildcards), `'*'` cells are wildcard tiles.
+    pub fn find_words_matching(
+        &self,
+        radical: String,
+        letters: String,
+        jokers: usize,
+    ) -> PyResult<Vec<ScoredWord>> {
+        let radical = parse_radical(&radical).map_err(|e| PyErr::new::<PyValueError, _>(e))?;
+        let rack = parse_rack(&letters).map_err(|e| PyErr::new::<PyValueError, _>(e))?;
+        let mut results: Vec<ScoredWord> = self
+            .index
+            .find_words_matching(&radical, &rack, jokers)
+            .into_iter()
+            .map(|(word, joker_positions)| {
+                let score = word_score(&word, &joker_positions);
+                ScoredWord::new(word, score, joker_positions)
+            })
+            .collect();
+        results.sort_unstable_by(|a, b| b.score.cmp(&a.score));
+        Ok(results)
     }
 
     /// Does the dictionary contain `word`? (one walk of the nested map)
@@ -877,6 +931,14 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_radical() {
+        assert_eq!(parse_radical("aB+c").unwrap(), vec!['A', 'B', '+', 'C']);
+        assert_eq!(parse_radical("+*+").unwrap(), vec!['+', '*', '+']);
+        assert!(parse_radical("AB-1").is_err());
+        assert!(parse_radical("ab?").is_err());
+    }
+
+    #[test]
     fn test_candidate_letters() {
         assert_eq!(candidate_letters(&rack("LTOL"), 0), vec!['L', 'O', 'T']);
         let c = candidate_letters(&rack("LT"), 2);
@@ -989,34 +1051,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_valid_starts_and_ends() {
-        let line: Vec<char> = "++AB+C++".chars().collect();
-        assert_eq!(valid_starts(&line, 4), vec![0, 1, 2]);
-        assert_eq!(valid_ends(&line, 4), vec![5, 6, 7]);
-        assert_eq!(valid_starts(&line, 1), vec![0, 1]);
-        assert_eq!(valid_ends(&line, 6), vec![6, 7]);
-    }
 
-    #[test]
-    fn test_match_free_letters() {
-        let free = vec![(0, 'A'), (2, 'B')];
-        assert_eq!(
-            match_free_letters(&free, &rack("AB"), 0),
-            Some(Vec::<usize>::new())
-        );
-        assert_eq!(match_free_letters(&free, &rack("A"), 1), Some(vec![2]));
-        assert_eq!(match_free_letters(&free, &rack("A"), 0), None);
-        assert_eq!(match_free_letters(&free, &rack(""), 2), Some(vec![0, 2]));
-        assert_eq!(match_free_letters(&free, &rack(""), 1), None);
-        // duplicates in the rack are usable in the same word
-        let double = vec![(0, 'A'), (1, 'A')];
-        assert_eq!(
-            match_free_letters(&double, &rack("AA"), 0),
-            Some(Vec::<usize>::new())
-        );
-        assert_eq!(match_free_letters(&double, &rack("A"), 0), None);
-    }
 
     #[test]
     fn test_solve_board_finds_spec_plays() {

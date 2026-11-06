@@ -62,17 +62,22 @@ const EOS_IDX: usize = 26;
 /// end-of-sequence char), the next level, or `None` when no word continues
 /// with that character — the `null` of the nested dictionaries of the spec.
 #[derive(Default)]
-struct TrieNode {
+pub(crate) struct TrieNode {
     children: [Option<Box<TrieNode>>; 27],
 }
 
 impl TrieNode {
     /// The next level for letter `c`, if some word continues with it.
-    fn child(&self, c: char) -> Option<&TrieNode> {
+    pub(crate) fn child(&self, c: char) -> Option<&TrieNode> {
         match c {
             'A'..='Z' => self.children[(c as u8 - b'A') as usize].as_deref(),
             _ => None,
         }
+    }
+
+    /// Does a full word end on this node? (its end-of-sequence entry)
+    pub(crate) fn is_word(&self) -> bool {
+        self.children[EOS_IDX].is_some()
     }
 
     /// Does the sub-trie rooted here match `pattern[i..]`, ending on an
@@ -98,6 +103,11 @@ pub struct WordTrie {
 }
 
 impl WordTrie {
+    /// The root of the nested map (the empty prefix).
+    pub(crate) fn root(&self) -> &TrieNode {
+        &self.root
+    }
+
     /// Build the trie from validated (uppercase, alphabetic) words.
     pub fn new(words: &[String]) -> Self {
         let mut root = TrieNode::default();
@@ -188,6 +198,50 @@ impl WordIndex {
         self.trie.matches(pattern)
     }
 
+    /// The nested-map structure itself, for the grouped walks of the solver.
+    pub(crate) fn trie(&self) -> &WordTrie {
+        &self.trie
+    }
+
+    /// All the radicals that can be built from the multiset `letters`, using
+    /// at most `jokers` wildcards: every non-empty sequence the player can
+    /// assemble that at least one dictionary word starts with. One walk of
+    /// the nested map finds them all at once — the grouped version of
+    /// trying every letter combination at every board position.
+    pub fn find_radicals(&self, letters: &[char], jokers: usize) -> Vec<String> {
+        let mut counts = rack_counts(letters);
+        let mut radical = Vec::new();
+        let mut out = Vec::new();
+        radicals_from(&self.trie.root, &mut counts, jokers, &mut radical, &mut out);
+        out
+    }
+
+    /// All the words having `radical` as their fixed letters: `radical` is a
+    /// board window — letters `A`-`Z` must appear at their index, `'+'`
+    /// cells are free slots filled from `letters` (with `jokers` wildcards
+    /// for the missing ones), `'*'` cells are wildcard tiles matching any
+    /// letter. Each word is found once, with as few jokers as possible.
+    pub fn find_words_matching(
+        &self,
+        radical: &[char],
+        letters: &[char],
+        jokers: usize,
+    ) -> Vec<(String, Vec<usize>)> {
+        let mut counts = rack_counts(letters);
+        let mut word = Vec::new();
+        let mut out = Vec::new();
+        match_from(
+            &self.trie.root,
+            radical,
+            0,
+            &mut counts,
+            jokers,
+            &mut word,
+            &mut out,
+        );
+        out
+    }
+
     /// All words of exactly `length` letters.
     pub fn bucket(&self, length: usize) -> &[String] {
         let (lo, hi) = self.len_range(length);
@@ -202,12 +256,7 @@ impl WordIndex {
     /// rack — or with a joker when the rack has none left — so each word
     /// uses as few jokers as possible and is found exactly once.
     pub fn find_words(&self, letters: &[char], jokers: usize) -> Vec<(String, Vec<usize>)> {
-        let mut counts = [0usize; 26];
-        for &c in letters {
-            if c.is_ascii_uppercase() {
-                counts[(c as u8 - b'A') as usize] += 1;
-            }
-        }
+        let mut counts = rack_counts(letters);
         let mut out = Vec::new();
         find_from(&self.trie.root, &mut counts, jokers, &mut Vec::new(), &mut out);
         out
@@ -259,6 +308,131 @@ fn find_from(
             word.push((c, true));
             find_from(child, counts, jokers - 1, word, out);
             word.pop();
+        }
+    }
+}
+
+/// Letter counts of a rack: `counts[i]` holds how many times the letter
+/// `A + i` is available. Non-letters are ignored.
+pub(crate) fn rack_counts(letters: &[char]) -> [usize; 26] {
+    let mut counts = [0usize; 26];
+    for &c in letters {
+        if c.is_ascii_uppercase() {
+            counts[(c as u8 - b'A') as usize] += 1;
+        }
+    }
+    counts
+}
+
+/// Depth-first search building every radical: descend with every letter
+/// still available in the rack — or with a joker when the rack has none
+/// left — recording every node reached (each one is a radical).
+fn radicals_from(
+    node: &TrieNode,
+    counts: &mut [usize; 26],
+    jokers: usize,
+    radical: &mut Vec<char>,
+    out: &mut Vec<String>,
+) {
+    for li in 0..26 {
+        let Some(child) = node.children[li].as_deref() else {
+            continue;
+        };
+        let c = (b'A' + li as u8) as char;
+        let as_joker = counts[li] == 0;
+        if as_joker {
+            if jokers == 0 {
+                continue;
+            }
+        } else {
+            counts[li] -= 1;
+        }
+        radical.push(c);
+        out.push(radical.iter().collect());
+        radicals_from(child, counts, if as_joker { jokers - 1 } else { jokers }, radical, out);
+        radical.pop();
+        if as_joker {
+            // nothing to restore: the joker was never taken from the rack
+        } else {
+            counts[li] += 1;
+        }
+    }
+}
+
+/// Depth-first search matching `radical[i..]`: fixed letters and wildcard
+/// tiles consume the corresponding trie level, `'+'` cells are filled from
+/// the rack (or with a joker), and the radical must end on a full word.
+fn match_from(
+    node: &TrieNode,
+    radical: &[char],
+    i: usize,
+    counts: &mut [usize; 26],
+    jokers: usize,
+    word: &mut Vec<(char, bool)>,
+    out: &mut Vec<(String, Vec<usize>)>,
+) {
+    if i == radical.len() {
+        if node.children[EOS_IDX].is_some() {
+            let text: String = word.iter().map(|&(c, _)| c).collect();
+            let joker_positions: Vec<usize> = word
+                .iter()
+                .enumerate()
+                .filter(|&(_, &(_, j))| j)
+                .map(|(k, _)| k)
+                .collect();
+            out.push((text, joker_positions));
+        }
+        return;
+    }
+    match radical[i] {
+        '+' => {
+            for li in 0..26 {
+                let Some(child) = node.children[li].as_deref() else {
+                    continue;
+                };
+                let c = (b'A' + li as u8) as char;
+                let as_joker = counts[li] == 0;
+                if as_joker {
+                    if jokers == 0 {
+                        continue;
+                    }
+                } else {
+                    counts[li] -= 1;
+                }
+                word.push((c, as_joker));
+                match_from(
+                    child,
+                    radical,
+                    i + 1,
+                    counts,
+                    if as_joker { jokers - 1 } else { jokers },
+                    word,
+                    out,
+                );
+                word.pop();
+                if !as_joker {
+                    counts[li] += 1;
+                }
+            }
+        }
+        // wildcard tile on the board ('*'): any letter, none spent
+        '*' => {
+            for li in 0..26 {
+                let Some(child) = node.children[li].as_deref() else {
+                    continue;
+                };
+                let c = (b'A' + li as u8) as char;
+                word.push((c, false));
+                match_from(child, radical, i + 1, counts, jokers, word, out);
+                word.pop();
+            }
+        }
+        fixed => {
+            if let Some(child) = node.child(fixed) {
+                word.push((fixed, false));
+                match_from(child, radical, i + 1, counts, jokers, word, out);
+                word.pop();
+            }
         }
     }
 }
@@ -417,6 +591,44 @@ mod tests {
         assert!(idx.find_words(&[], 0).is_empty());
         assert!(idx.find_words(&['Z'], 0).is_empty());
         assert!(idx.find_words(&['Z'], 1).is_empty());
+    }
+
+    #[test]
+    fn test_find_radicals() {
+        let idx = spec_index();
+        // with one A and one B, the only radicals are A, B, AB and BA
+        let radicals: HashSet<String> = idx.find_radicals(&['A', 'B'], 0).into_iter().collect();
+        assert_eq!(radicals, HashSet::from(["A", "B", "AB", "BA"].map(String::from)));
+        // a joker adds the radicals needing exactly one missing letter
+        let with_joker: HashSet<String> =
+            idx.find_radicals(&['A', 'B'], 1).into_iter().collect();
+        for r in ["AA", "ABA", "BE", "CAB"] {
+            assert!(with_joker.contains(r), "{r} should be a radical with one joker");
+        }
+        // ABAC (A and C missing) and BEC (E and C missing) need two jokers
+        assert!(!with_joker.contains("ABAC"));
+        assert!(!with_joker.contains("BEC"));
+    }
+
+    #[test]
+    fn test_find_words_matching() {
+        let idx = spec_index();
+        // '+A+' filled with B and C: BAC and CAB
+        let found = idx.find_words_matching(&['+', 'A', '+'], &['B', 'C'], 0);
+        let words: Vec<&str> = found.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(words, vec!["BAC", "CAB"]);
+        assert!(found.iter().all(|(_, j)| j.is_empty()));
+        // 'AB+C' with an A in the rack: ABAC, the free slot from the rack
+        let found = idx.find_words_matching(&['A', 'B', '+', 'C'], &['A'], 0);
+        assert_eq!(found, vec![("ABAC".to_string(), vec![])]);
+        // jokers fill the free slots
+        let found = idx.find_words_matching(&['A', '+', '+'], &[], 2);
+        assert_eq!(found, vec![("ABC".to_string(), vec![1, 2])]);
+        // a board wildcard ('*') matches any letter without spending the rack
+        let found = idx.find_words_matching(&['A', '*', 'C'], &[], 0);
+        assert_eq!(found, vec![("ABC".to_string(), vec![])]);
+        // fixed letters must match: no word fits 'AB+A'
+        assert!(idx.find_words_matching(&['A', 'B', '+', 'A'], &['A'], 0).is_empty());
     }
 
     #[test]

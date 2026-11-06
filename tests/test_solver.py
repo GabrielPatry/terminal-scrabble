@@ -82,6 +82,38 @@ def test_has_prefix(solver: SolverDictionary) -> None:
     assert not solver.has_prefix("D")
 
 
+def test_find_radicals(solver: SolverDictionary) -> None:
+    # with one A and one B, the only radicals are A, B, AB and BA
+    assert set(solver.find_radicals("AB", 0)) == {"A", "B", "AB", "BA"}
+    # a joker adds the radicals needing exactly one missing letter
+    with_joker = set(solver.find_radicals("AB", 1))
+    assert {"AA", "ABA", "BE", "CAB"} <= with_joker
+    assert "ABAC" not in with_joker  # needs two more letters (A and C)
+
+
+def test_find_words_matching(solver: SolverDictionary) -> None:
+    # '+A+' filled with B and C: BAC and CAB
+    found = solver.find_words_matching("+A+", "BC", 0)
+    assert {r.word for r in found} == {"BAC", "CAB"}
+    assert all(r.joker_positions == [] for r in found)
+    # 'AB+C' with an A in the rack: ABAC, the free slot from the rack
+    found = solver.find_words_matching("AB+C", "A", 0)
+    assert [(r.word, r.score, r.joker_positions) for r in found] == [("ABAC", 8, [])]
+    # jokers fill the free slots
+    found = solver.find_words_matching("A++", "", 2)
+    assert [(r.word, r.joker_positions) for r in found] == [("ABC", [1, 2])]
+    # a board wildcard ('*') matches any letter without spending the rack
+    found = solver.find_words_matching("A*C", "", 0)
+    assert [(r.word, r.score) for r in found] == [("ABC", 7)]
+    # fixed letters must match: no word fits 'AB+A'
+    assert solver.find_words_matching("AB+A", "A", 0) == []
+
+
+def test_find_words_matching_rejects_invalid_radical(solver: SolverDictionary) -> None:
+    with pytest.raises(ValueError):
+        solver.find_words_matching("AB?C", "A", 0)
+
+
 def test_one_letter_placements(solver: SolverDictionary) -> None:
     horizontal, vertical = solver.one_letter_placements(EXAMPLE_GRID, SEP, "ABCDE", 0)
     assert len(horizontal) == 5 and all(len(row) == 5 for row in horizontal)

@@ -113,7 +113,12 @@ The Rust extension (`terminal_scrabble._rust`) exposes a single
    the trie with the available letters, `'*'` jokers filling the missing
    ones (each word found once, with as few jokers as possible), scored and
    sorted best first
-3. **`find_plays(grid, ...)`**: the 2D board solver (next section)
+3. **`find_radicals(letters, jokers)`**: every sequence buildable from the
+   letters that at least one word starts with
+4. **`find_words_matching(radical, letters, jokers)`**: all the words having
+   a given radical — a board window with letters at their index, `'+'`
+   free slots and `'*'` wildcard tiles
+5. **`find_plays(grid, ...)`**: the 2D board solver (next section)
 
 ### 2D Board Solver
 
@@ -129,9 +134,11 @@ The algorithm follows the steps of `2D_SOLVER.md`:
    yields two anchor grids: the *horizontal anchors* (row check, constraining
    vertical words) and the *vertical anchors* (column check, constraining
    horizontal words);
-4. **full resolution**: from each anchor, every dictionary word fitting the
-   free space is tried against the rack (jokers allowed), each placed tile
-   being validated by the anchor grid perpendicular to the word direction;
+4. **full resolution**: each line is resolved by a single **grouped walk**
+   of the nested map — one walk per word start consumes the line cell by
+   cell and finds every fitting word at once (all lengths), each placed
+   tile being validated by the anchor grid perpendicular to the word
+   direction. The dictionary is never scanned word by word;
 5. plays are scored (main word + cross words, jokers score 0) and sorted
    by score.
 
@@ -185,10 +192,10 @@ for r in results:
 
 ## Performance
 
-The dictionary contains 411,429 words. Both searches walk the nested-map
+The dictionary contains 411,429 words. Every search walks the nested-map
 structure only where the dictionary actually continues, so the whole
 dictionary is never scanned linearly:
 - `find_words` visits only the trie nodes reachable from the rack letters
-- `find_plays` scans only the length buckets fitting each board range
-
-On a typical system, finding words for 7 letters takes a fraction of a second.
+- `find_plays` runs one grouped walk per line start, pruned by the anchor
+  grids and the rack — an empty or single-word 15x15 board resolves in a
+  fraction of a second

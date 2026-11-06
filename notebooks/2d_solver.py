@@ -143,6 +143,33 @@ def _(mo, real_dict, real_solver, solver):
 
 
 @app.cell
+def _(mo, solver):
+    # The building blocks of the full resolution, both answered by one walk
+    # of the nested map: the radicals buildable from the rack, and the words
+    # having a given radical (a board window: letters at their index,
+    # '+' = free slot, '*' = wildcard tile).
+    radicals = solver.find_radicals("ABCDE", 0)
+    window = "+BAC"
+    matching = solver.find_words_matching(window, "ABCDE", 0)
+    mo.md(
+        f"""
+        ### 4. Radicals and board windows
+
+        `find_radicals("ABCDE", 0)` -> **{len(radicals)}** radicals:
+        `{", ".join(radicals)}`
+
+        `find_words_matching("{window}", "ABCDE", 0)` -> the words having
+        the board window `{window}` as fixed letters, the free slot `'+'`
+        filled from the rack: `{[r.word for r in matching]}`.
+
+        `find_plays` groups these queries: one walk of the nested map per
+        line start resolves the whole board, instead of restarting a word
+        search at every position.
+        """
+    )
+
+
+@app.cell
 def _():
     # Step 3: the board as a fixed-length string, lines joined by '|'.
     GRID = "+++A+|+ABAC|+AA++|++C++|+++++"
@@ -156,7 +183,7 @@ def _(GRID, SEP, mo, solver):
     rows = solver.parse_grid(GRID, SEP)
     mo.md(
         f"""
-        ### 4. The board
+        ### 5. The board
 
         `{GRID}` with separator `{SEP!r}` parses into {len(rows)} rows:
 
@@ -175,7 +202,7 @@ def _(mo, solver):
     spec_adj = solver.adjacent_positions(line)
     mo.md(
         f"""
-        ### 5. Adjacent positions
+        ### 6. Adjacent positions
 
         `adjacent_positions("{line}")` -> `{spec_adj}`
 
@@ -194,7 +221,7 @@ def _(GRID, SEP, mo, solver):
     rendered = solver.render_placements(GRID, SEP, "ABCDE", 0)
     mo.md(
         f"""
-        ### 6. One-letter placing investigation (rack `ABCDE`, 0 jokers)
+        ### 7. One-letter placing investigation (rack `ABCDE`, 0 jokers)
 
         ```
         {rendered}
@@ -233,7 +260,7 @@ def _(GRID, SEP, mo, play_rows, solver):
     plays = solver.find_plays(GRID, SEP, "ABCDE", 0)
     mo.md(
         f"""
-        ### 7. Full resolution: {len(plays)} plays (rack `ABCDE`)
+        ### 8. Full resolution: {len(plays)} plays (rack `ABCDE`)
 
         Both plays place the same single `A` at (0, 2) and score
         `AA + ABAC = 2 + 8 = 10` (main word + cross word). Each `Play` exposes
@@ -251,7 +278,7 @@ def _(GRID, SEP, mo, play_rows, solver):
     joker_plays = solver.find_plays(GRID, SEP, "", 1)
     mo.md(
         """
-        ### 8. With 1 joker (empty rack)
+        ### 9. With 1 joker (empty rack)
 
         The `A` at (0, 2) is played as a joker: it scores 0 in the main word
         and in the cross word, so both plays lose one point.
@@ -265,7 +292,7 @@ def _(mo, play_rows, real_dict, real_solver):
     # The same solver on a real 15x15 board (the `Board` model from the TUI),
     # serialized as a fixed-length string with '|' separators.
     if real_solver is None:
-        mo.md("### 9. Real 15x15 board\n\nSkipped: `dictionnary.txt` not found.")
+        mo.md("### 10. Real 15x15 board\n\nSkipped: `dictionnary.txt` not found.")
     else:
         from terminal_scrabble.grid import Board
 
@@ -278,7 +305,7 @@ def _(mo, play_rows, real_dict, real_solver):
         if not plays15:
             mo.md(
                 f"""
-                ### 9. Real 15x15 board
+                ### 10. Real 15x15 board
 
                 `HAL` at row 7, rack `ILTO`: no playable word in
                 `{real_dict.name}`.
@@ -292,7 +319,7 @@ def _(mo, play_rows, real_dict, real_solver):
             overlay = "\n".join(" ".join(row) for row in cells)
             mo.md(
                 f"""
-                ### 9. Real 15x15 board
+                ### 10. Real 15x15 board
 
                 `HAL` at row 7, rack `ILTO`: {len(plays15)} plays. Best play:
                 `{best.word}` (score {best.score}) at ({best.row},{best.col})
