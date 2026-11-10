@@ -1,33 +1,46 @@
 # Algorithm principle for solving the 2D (normal) scrabble
 
+For all the example below, we will assume the following dictionnary:
+
+ABAC
+BAC
+BADE
+BEC
+CAB
+ABC
+AA
+AB
+
+and we will assume that we have infinite number of A,B,C,D or E
+
 ## Step by Step description
 
 ### Starting point 
 
-Let's consider this simple example
+Let's consider this simple example, using a 5*5 grid and the words defined above.
 
-+ + + I +
-+ H A L +
-+ A H + +
-+ + + + +
++ + + A +
++ A B A C
++ A A + +
++ + C + +
 + + + + +
 
 What happen when we want to find which words I can put 
 
 I'll maybe start by iterating over all horizontal lines
 
-+ + + I + --> I can do IL, LIT ...
++ + + A + --> I can do ABAC, AA, BAC ...
 ... (and so on)
 
 We can repeat the same operation for vertical lines
 
-+ + + + + --> I can do IL, LE, LA, LIT, JE, TU ... (any word fitting my letters)
-+ H A + + --> HAL, HAT, ...
++ + + + + --> I can do ABAC, BAC, BADE, BEC ... (any word fitting my letters)
++ A A + + --> No word possibles
 ... (and so on)
 
 But then we note that because of the 2 dimensions, all words are not actually playable
 
-for instance, for line 1, we can't do LIT, as LAH on vertical don't exist 
+for instance, for line 0, we can't do BAC, as BBAC on vertical don't exist 
 
 Thus, before this line per line analysis, we need to do a 'one letter placing investigation'.
 
@@ -35,50 +48,142 @@ Thus, before this line per line analysis, we need to do a 'one letter placing in
 
 For each line and column, we need to check wich letter from the availables ones can be placed.
 
-for instance, on first line : + + + I + --> We can place letter L  after I 
+for instance, on first line : + + + A + --> We can place letter A or B after A, and A before A
+
+and we end up with a representation like this:
+
++ + (A) A (A|B)
 
 Once we did it for all lines and columns, we can then see which 'anchor' can be placed.
 
-for instance, here L is not a valid anchor as LAH does not exist 
+We end up with two grids like this, the first for horizontal anchors, and the second for vertical anchors:
 
-We end up with a grid like this (non exhaustive) :
+#### horizontal anchors (to form vertical words)
 
-+  !  ! I (L | T)
-!  H  A L (O)
-!  A  H !  +
-+ (L) ! +  +
-+  +  + +  +
++ +  (A) A (A|B)
+! A   B  A C
+! A   A  ! +
++ !   C  ! +
++ +   +  + +
+
+#### vertical anchors (to form horizontal words)
+
++ !  (A) A !
++ A   B  A C
++ A   A  ! !
++ !   C  + +
++ +   !  + +
 
 we placed '!' in places where no letters are playable.
 
 ### From one letter investigation to full resolution
 
 From the precedent analysis, we can conclude what are the possibilies. 
-Here, we can either play the 'L' on bottom left, 'L' or 'T' on top right,or 'O' on top right one step behind.
 
-The easiest case is if we play 'L' on bottom left : we have an available space on the left of 'L', so we could either play simply play 'L' here or find any word of 2 letters ending with 'L' fitting our available letters (For instance 'IL')
+We can either play 'A' at position (0,2); or play 'A' or 'B' at position (0,4).
 
-Also on the bottom left, we could prefer to go on the vertical, then we need a word starting with 'HAL' with one letter left.
+Let's try 'A' at position (0,2) : this both a vertical and horizontal position, so we need to find words fitting the line '+ + A A +', and words fitting the line 'A B A C +'. As we have no fitting words for both cases, then the only thing we can play is 'A' alone.
 
-The top right case if quite more interesting :
+Maybe we will have better results with the 'A' or 'B' at position (0,4). This an horizontal anchor, meaning we can only form vertical word. We have to find a fit for either 'A C + + +', or 'B C + + +'. Infortunatly there are no playable word here, and 'AC' or 'BC' are not word themselves, so we can't play anything. 
 
-- we can either play 'L' or 'T' alone
-- or we can find a word starting with 'LO' or 'TO' that can be 5 unit long thanks to the available space below. For instance, we could play 'TOTO' (assuming we have these letters available)
+So from the one-letter investigation alone, the only thing we can do is placing an 'A' at position (0,2).
 
-And then we are explored all possible words, and we just have to compute their associated scores (in the board) and we are done !
-
-## Summary
-
-We saw how to simply find all possible play on a scrabble board taking benefits of the constrained nature of this game.
-
-- For each line, for each column, we find adjacent positions (in '++AB+C++', adjacent positions are at index 1,4, and 6 starting from 0), then try to place letters (in the previous example, we would first try to fill '+AB'. This can be very efficient with a **sorted dictionnary** and a **dichotomic** approach)
-- We perform the consistency check between lines and columns, to have letters that are actually placable
-- For each 'playable' position, find the free space, and then find possible words given this free space (this should be done by an 'all in one' function, which would a loop with smaller function called inside. for each playable position, eg a set of letter that should be on a given order, we see if this set is in the word, if true we try to place our remaining letters, and if the word is good we store it inside an 'OK word' Vec)
-- We compute points for each retained words, and sort them by score.
+The full resolution however also finds the plays that connect through a tile
+they incorporate rather than through a one-letter anchor: the empty cell (3,3)
+sits right next to the 'C' of the fourth line, so a word placed there must
+continue over that 'C'. 'CAB' fits: 'A' at (3,3) and 'B' at (3,4) complete it
+(the cross word through the 'A' is 'AA', the 'B' forms no cross word).
+Symmetrically, 'CAB' goes down the last column over the 'C' at (1,4).
 
 ### Note for jokers
 
-A joker can be any letter, thus, when the player have one or several jokers, it means for the 'one letter investigation', we need to assume the player can place any letter he wants. Once placed, joker should be considered as a fixed letter, but with an associated score of 0.
+A joker can be any letter, so it behave differently from other letters. If the player got one or more jokers, this is equivalent to have all letters available for the one letter investigation, but once played, it behave like a normal letter.
+
+## Implementation
+
+Reminder : our dictionnary is the following :
+
+ABAC
+BAC
+BADE
+BEC
+CAB
+ABC
+AA
+AB
+
+We will transform this into a representation allowing to check if a word exist with a constant time (O(1)).
+First we sort the dictionnary :
+
+AA 
+AB
+ABAC 
+ABC 
+BAC
+BADE 
+BEC 
+CAB
+
+We can define a first Dictionnary (or HashMap), storing the boolean value telling if there are some words with this letter at the first place.
+
+map_0 = {
+'A':true,
+'B':true,
+'C':true,
+'D':false,
+'E':false
+}
+
+ok, this is the principle, but actually we would like to know which letters are coming next. so instead of a boolean, maybe we can go with an HashMap or None type. and put hashmaps one in the other, ending up like this :
+
+full_map = {
+'A':{'A':{'A':null,'B':null,'C':null,'D':null,'E':null},'B':{'A':{'A':null,'B':null,'C':{'A':null,'B':null,'C':null,'D':null,'E':null},'D':null,'E':null},'B':null,'C':null,'D':null,'E':null}},
+'B':{... same idea than for 'A'},
+'C':{... same idea than for 'A'},
+'D':null, // these 2 are important as to ensure a word don't exist, at some point we will try to index a null value and handle the case.
+'E':null,
+}
+
+To clearly understand what happend here,  we nested dictionnaries, to tell which letter can follow the other.
+
+Important subtlety (correcting my first description): `full_map['A']['B']` being not null does NOT mean that 'AB' is a word. It only means that at least one word starts with 'AB' (here 'ABAC' and 'ABC'). As such, the nested dictionnaries only give us a prefix matcher with O(1) complexity per letter.
+
+To also know if a sequence is a full word, we introduce an 'end of sequence' character : any special char that is not already used (let's note it '#'), and we include it in the possible letters. Then `full_map['A']['B']['#']` is not null if and only if 'AB' is a word. So :
+
+- checking if a word exist = walking the nested dictionnaries letter by letter, then checking the '#' entry exists
+- checking if a prefix exist = the same walk, only checking we never index a null
+
+For instance 'ABAC' is a word as `full_map['A']['B']['A']['C']['#']` exists, while 'ABA' is not : there is no '#' entry in `full_map['A']['B']['A']`, even if `full_map['A']['B']['A']['C']` is not null. And 'ABB' does not exist at all as `full_map['A']['B']['B']` is null.
+
+Of course we need to handle things properly to avoid trying to index null. This way to do it is however not the most memory efficient as we fill the ending hashmap. Maybe we could save space having a hashmap like object return null regardless of the key. In the described structure, we store NUM_WORDS * N_LETTERS keys.
+
+From this structure, we can check if a word exists quite fast: one walk of
+the nested maps per letter.
+
+## Move generation (Appel & Jacobson)
+
+The full resolution follows the classic algorithm of Appel & Jacobson,
+"The world's fastest Scrabble program" (CACM 31(5), 1988), which the
+one-letter investigation above prepares:
+
+1. **cross-checks**: for every empty square, the set of letters forming a
+   legal word in the perpendicular direction (the one-letter investigation
+   above, stored as one bitmask per square and per direction). A square
+   with no perpendicular neighbour allows any letter;
+2. **anchors**: the empty squares adjacent to a tile. Every legal move
+   covers at least one anchor — it must touch the tiles already on the
+   board (the first move covers the center square instead);
+3. **left parts**: for each anchor, the tiles immediately to its left are
+   either the contiguous run already on the board, or a rack prefix placed
+   on the non-anchor squares left of it (at most `limit` of them, one per
+   such square);
+4. **extend right**: from each left part, a pruned walk of the dictionary
+   through the anchor: board tiles are consumed as is, rack tiles are
+   placed within their cross-check set, and every whole word reached is a
+   legal move. Each move is generated exactly once, at its own anchor.
+
+Jokers behave as the blanks of the paper: any letter may be drawn from
+them, scoring 0.
 
 
 

@@ -3,7 +3,7 @@
 import os
 import sys
 
-from terminal_scrabble._rust import Dictionary
+from terminal_scrabble._rust import SolverDictionary
 
 
 def get_dict_path() -> str:
@@ -40,7 +40,7 @@ def main() -> None:
     dict_path = get_dict_path()
 
     try:
-        dictionary = Dictionary(dict_path)
+        dictionary = SolverDictionary(dict_path)
     except ValueError as e:
         print(f"Error loading dictionary: {e}")
         sys.exit(1)

@@ -37,9 +37,14 @@ cache-keys = [
 [tool.ruff]
 src = ["python"]
 
+[tool.ruff.lint.per-file-ignores]
+# marimo cells display their last expression, which ruff sees as useless
+"notebooks/**" = ["B018"]
+
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
+    "marimo",
     "pytest",
     "pytest-asyncio>=1.4.1",
     "ruff",

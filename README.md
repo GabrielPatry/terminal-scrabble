@@ -36,29 +36,7 @@ uv run terminal-scrabble ABC*
 
 # Multiple jokers
 uv run terminal-scrabble A**E
-
-# Launch the TUI
-uv run terminal-scrabble-tui
 ```
-
-### TUI
-
-The TUI is built with [Textual](https://textual.textualize.io/) and shows:
-
-- A 15x15 board as a plain grid of widgets: blank empty cells, tiles
-  rendered as rounded, colored elements (`A`-`Z` letters, `*` joker)
-- A suggestions list on the right (placeholder words for now): navigate
-  with the arrow keys; the highlighted word is overlaid on the board at
-  its position, on top of played letters; clicking a cell clears the
-  overlay; toggle the sidebar with `Ctrl+S`
-- A letters input (`ABC*`) at the bottom of the suggestions column,
-  ready for the solver to consume in a later version
-
-Type your letters in the input and press `Enter` to fill the rack. On the
-board: arrow keys move the cursor; typing a letter places it (lowercase
-advances right / horizontal, uppercase i.e. Shift or Caps Lock advances
-down / vertical); `Backspace` removes the letter under the cursor. Press
-`Ctrl+Q` to quit.
 
 ### Letter Values
 
@@ -96,7 +74,7 @@ Found 63 possible words for letters: ABC*
 ==================================================
    1. ABAC                      Score:   7  (jokers at: 0)
    2. BAC                       Score:   7
-   3. BACX                      Score:   7  (jokers at: 3)
+   3. BACS                     Score:   7  (jokers at: 3)
    ...
 ```
 
@@ -112,8 +90,6 @@ terminal-scrabble/
 │   └── terminal_scrabble/
 │       ├── __init__.py         # Package init
 │       ├── cli.py              # CLI interface
-│       ├── tui.py              # Textual TUI application
-│       ├── grid.py             # 15x15 board model
 │       ├── _rust.pyi           # Type stubs for the Rust extension
 │       └── py.typed            # PEP 561 marker
 ├── tests/
@@ -128,20 +104,66 @@ terminal-scrabble/
 
 ### Rust Library
 
-The Rust extension (`terminal_scrabble._rust`) provides:
+The Rust extension (`terminal_scrabble._rust`) exposes a single
+`SolverDictionary` class, backed by the nested-map (trie) structure of
+`2D_SOLVER.md`:
 
-1. **Dictionary**: Loads and validates dictionary files
-   - Checks that each line contains only alphabetic characters
-   - Converts words to uppercase
-   - Stores words in memory
+1. **Loading**: validates dictionary files (alphabetic lines only,
+   uppercased, deduplicated)
+2. **`find_words(letters)`**: the rack-only search — a depth-first walk of
+   the trie with the available letters, `'*'` jokers filling the missing
+   ones (each word found once, with as few jokers as possible), scored and
+   sorted best first
+3. **`find_radicals(letters, jokers)`**: every sequence buildable from the
+   letters that at least one word starts with
+4. **`find_words_matching(radical, letters, jokers)`**: all the words having
+   a given radical — a board window with letters at their index, `'+'`
+   free slots and `'*'` wildcard tiles
+5. **`find_plays(grid, ...)`**: the 2D board solver (next section)
 
-2. **Word Matching**: Efficient algorithm to find valid words
-   - Sorts letters in each word
-   - Uses two-pointer technique to match against input letters
-   - Handles jokers by allowing "skips" when checking
-   - Tracks joker positions for output display
+### 2D Board Solver
 
-3. **Scoring**: Calculates word scores based on letter values
+`SolverDictionary` also solves the real 2D board, not just the rack.
+The algorithm is the classic move generator of Appel & Jacobson
+("The world's fastest Scrabble program", CACM 31(5), 1988), described in
+`2D_SOLVER.md`:
+
+1. the board is a fixed-length string, lines joined by a separator char
+   (`'+'` = no letter, `'*'` = wildcard tile already on the board);
+2. **cross-checks**: for each empty cell, the letters forming a dictionary
+   word in the segment through the cell — checked in constant time on the
+   **nested-map** (trie) dictionary structure, stored as one bitmask per
+   cell and per direction. This yields the two anchor grids of
+   `2D_SOLVER.md`: the *horizontal anchors* (row check, constraining
+   vertical words) and the *vertical anchors* (column check, constraining
+   horizontal words);
+3. **anchors**: the empty cells adjacent to a tile — every legal move
+   covers at least one of them (the first move covers the center cell);
+4. **full resolution**: for each anchor, the *left parts* (the contiguous
+   run of tiles to its left, or rack prefixes on the non-anchor squares
+   left of it) are **extended rightwards** by a pruned walk of the trie —
+   board tiles are consumed as is, rack tiles are placed within their
+   cross-check set, and every whole word reached is a legal move, found
+   exactly once. The dictionary is never scanned word by word;
+5. plays are scored (main word + cross words, jokers score 0) and sorted
+   by score.
+
+```python
+from terminal_scrabble._rust import SolverDictionary
+
+solver = SolverDictionary("dictionnary.txt")
+# board as a fixed-length string, '|' between lines
+plays = solver.find_plays("+++I+|+HAL+|+AH++|+++++|+++++", "|", "ILTO", 0)
+for p in plays:
+    print(p.word, p.score, (p.row, p.col), "H" if p.horizontal else "V")
+```
+
+A marimo notebook walking through the algorithm with the example of
+`2D_SOLVER.md` lives in `notebooks/2d_solver.py`:
+
+```bash
+uv run marimo edit notebooks/2d_solver.py
+```
 
 ### Python CLI
 
@@ -158,12 +180,16 @@ Run the full verification loop:
 uv sync && uv run ruff check . && uv run ty check . && uv run pytest
 ```
 
+The tests run against the small `test_dictionnary.txt` at the repository root
+(the example dictionary of `2D_SOLVER.md`), so no large dictionary file is
+needed. Rust unit tests run with `cargo test`.
+
 Or test the library directly:
 
 ```python
-from terminal_scrabble._rust import Dictionary
+from terminal_scrabble._rust import SolverDictionary
 
-d = Dictionary("dictionnary.txt")
+d = SolverDictionary("dictionnary.txt")
 results = d.find_words("ABCDE")
 
 for r in results:
@@ -172,9 +198,10 @@ for r in results:
 
 ## Performance
 
-The dictionary contains 411,429 words. The matching algorithm is optimized with:
-- Early length checks to skip impossible words
-- Sorted letters for efficient comparison
-- Two-pointer technique for O(n) matching per word
-
-On a typical system, finding words for 7 letters takes approximately 1-2 seconds.
+The dictionary contains 411,429 words. Every search walks the nested-map
+structure only where the dictionary actually continues, so the whole
+dictionary is never scanned linearly:
+- `find_words` visits only the trie nodes reachable from the rack letters
+- `find_plays` walks the trie only from the anchors of each line, pruned
+  by the cross-check bitmasks and the rack — an empty or single-word 15x15
+  board resolves in a fraction of a second

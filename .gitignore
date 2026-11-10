@@ -19,3 +19,6 @@ wheels/
 
 # dictionnary
 dictionnary.txt
+
+# marimo generated files
+__marimo__

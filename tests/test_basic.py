@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from terminal_scrabble._rust import Dictionary, ScoredWord
+from terminal_scrabble._rust import ScoredWord, SolverDictionary
 from terminal_scrabble.cli import format_joker_info
 
 DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionnary.txt")
@@ -30,7 +30,7 @@ def test_dictionary_loading(dictionary: Dictionary) -> None:
     assert all(word == word.upper() for word in dictionary.words)
 
 
-def test_basic_word_matching(dictionary: Dictionary) -> None:
+def test_basic_word_matching(dictionary: SolverDictionary) -> None:
     """Test basic word matching without jokers."""
     results = dictionary.find_words("ABC")
     assert {r.word for r in results} == {"ABC", "BAC", "CAB", "AB"}
@@ -75,7 +75,7 @@ def test_joker_positions(dictionary: Dictionary) -> None:
     assert by_word["AA"].score == 1
 
 
-def test_scoring(dictionary: Dictionary) -> None:
+def test_scoring(dictionary: SolverDictionary) -> None:
     """Test that scoring is correct."""
     results = dictionary.find_words("ABC")
     by_word = {r.word: r for r in results}
@@ -102,21 +102,37 @@ def test_five_letters(dictionary: Dictionary) -> None:
     assert by_word["BADE"].joker_positions == []
 
 
-def test_edge_cases(dictionary: Dictionary) -> None:
+def test_five_letters(dictionary: SolverDictionary) -> None:
+    """Test matching with more letters available."""
+    results = dictionary.find_words("ABCDE")
+    assert {r.word for r in results} == {
+        "ABC",
+        "BAC",
+        "CAB",
+        "AB",
+        "BADE",
+        "BEC",
+    }
+    by_word = {r.word: r for r in results}
+    assert by_word["BADE"].score == 7
+    assert by_word["BADE"].joker_positions == []
+
+
+def test_edge_cases(dictionary: SolverDictionary) -> None:
     """Test edge cases."""
     assert len(dictionary.find_words("")) == 0
     assert len(dictionary.find_words("AA")) == 1
     assert len(dictionary.find_words("*****")) == len(EXPECTED_WORDS)
 
 
-def test_no_duplicates(dictionary: Dictionary) -> None:
+def test_no_duplicates(dictionary: SolverDictionary) -> None:
     """Test that no duplicate words appear in results."""
     for letters in ("ABC*", "ABCDE", "*****"):
         words = [r.word for r in dictionary.find_words(letters)]
         assert len(words) == len(set(words))
 
 
-def test_word_is_actual_word(dictionary: Dictionary) -> None:
+def test_word_is_actual_word(dictionary: SolverDictionary) -> None:
     """Test that returned words are actual dictionary words (no '*' substitution)."""
     results = dictionary.find_words("ABC*")
     for r in results:
@@ -125,7 +141,7 @@ def test_word_is_actual_word(dictionary: Dictionary) -> None:
         assert "*" not in r.word
 
 
-def test_joker_positions_valid(dictionary: Dictionary) -> None:
+def test_joker_positions_valid(dictionary: SolverDictionary) -> None:
     """Test that joker positions are within word bounds and unique."""
     results = dictionary.find_words("ABC*")
     for r in results:
