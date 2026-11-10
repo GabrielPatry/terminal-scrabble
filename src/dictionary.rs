@@ -8,8 +8,6 @@
 //! character ([`EOS`]) among the possible letters: `full_map['A']['B']['#']`
 //! exists exactly when `AB` is a word.
 //!
-//! The [`WordIndex`] additionally buckets the words by length, so that the
-//! full resolution can scan "all words of length L" for each board range.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -151,10 +149,6 @@ impl WordTrie {
 pub struct WordIndex {
     /// All words sorted lexicographically.
     words_lex: Vec<String>,
-    /// All words sorted by (length, lexicographic): length buckets.
-    words_by_len: Vec<String>,
-    /// `len_start[l]` is the start offset of length-`l` words in `words_by_len`.
-    len_start: Vec<usize>,
     /// The nested-map structure for the prefix and word existence checks.
     trie: WordTrie,
 }
@@ -164,17 +158,8 @@ impl WordIndex {
     pub fn new(mut words: Vec<String>) -> Self {
         words.sort_unstable();
         words.dedup();
-        let words_lex = words.clone();
-        let mut words_by_len = words;
-        words_by_len.sort_unstable_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
-        let len_start = build_len_start(&words_by_len);
-        let trie = WordTrie::new(&words_lex);
-        Self {
-            words_lex,
-            words_by_len,
-            len_start,
-            trie,
-        }
+        let trie = WordTrie::new(&words);
+        Self { words_lex: words, trie }
     }
 
     /// All words, sorted lexicographically.
@@ -242,12 +227,6 @@ impl WordIndex {
         out
     }
 
-    /// All words of exactly `length` letters.
-    pub fn bucket(&self, length: usize) -> &[String] {
-        let (lo, hi) = self.len_range(length);
-        &self.words_by_len[lo..hi]
-    }
-
     /// All the dictionary words that can be built from the multiset
     /// `letters`, using at most `jokers` wildcards for the missing letters.
     /// Returns each word with the indices played as jokers (empty when
@@ -262,14 +241,6 @@ impl WordIndex {
         out
     }
 
-    /// Absolute range in `words_by_len` of all words of `length` letters.
-    fn len_range(&self, length: usize) -> (usize, usize) {
-        if length + 1 >= self.len_start.len() {
-            let end = self.words_by_len.len();
-            return (end, end);
-        }
-        (self.len_start[length], self.len_start[length + 1])
-    }
 }
 
 /// Depth-first search over the trie from `node`: record the word ending
@@ -535,16 +506,6 @@ mod tests {
     }
 
     #[test]
-    fn test_bucket() {
-        let idx = spec_index();
-        assert_eq!(idx.bucket(2), vec!["AA", "AB"]);
-        assert_eq!(idx.bucket(3), vec!["ABC", "BAC", "BEC", "CAB"]);
-        assert_eq!(idx.bucket(4), vec!["ABAC", "BADE"]);
-        assert!(idx.bucket(1).is_empty());
-        assert!(idx.bucket(99).is_empty());
-    }
-
-    #[test]
     fn test_find_words_respects_letter_counts() {
         let idx = spec_index();
         let found = idx.find_words(&['A', 'B', 'C'], 0);
@@ -631,13 +592,4 @@ mod tests {
         assert!(idx.find_words_matching(&['A', 'B', '+', 'A'], &['A'], 0).is_empty());
     }
 
-    #[test]
-    fn test_build_len_start_skips_missing_lengths() {
-        let by_len = vec!["A".to_string(), "CCC".to_string()];
-        let ls = build_len_start(&by_len);
-        assert_eq!(ls[1], 0);
-        assert_eq!(ls[2], 1);
-        assert_eq!(ls[3], 1);
-        assert_eq!(ls[4], 2);
-    }
 }

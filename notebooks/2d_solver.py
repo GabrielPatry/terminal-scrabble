@@ -37,9 +37,12 @@ def _():
            cell. This yields two anchor grids: *horizontal anchors* (row
            check, constraining vertical words) and *vertical anchors*
            (column check, constraining horizontal words);
-        4. **full resolution** — from each anchor, every word fitting the free
-           space given the rack, each placed tile validated by the anchor
-           grid perpendicular to the word direction;
+        4. **full resolution** — the Appel & Jacobson move generation: for
+           each anchor (an empty cell adjacent to a tile), the *left parts*
+           (the board run to its left, or rack prefixes) are extended
+           rightwards through the dictionary trie, each placed tile
+           validated by the anchor grid perpendicular to the word
+           direction;
         5. **score** — main word + cross words, jokers score 0.
         """
     )
@@ -162,9 +165,9 @@ def _(mo, solver):
         the board window `{window}` as fixed letters, the free slot `'+'`
         filled from the rack: `{[r.word for r in matching]}`.
 
-        `find_plays` groups these queries: one walk of the nested map per
-        line start resolves the whole board, instead of restarting a word
-        search at every position.
+        `find_plays` never runs these queries: the Appel & Jacobson move
+        generation walks the trie only from the anchors of each line, so
+        the whole board resolves without scanning the dictionary.
         """
     )
 
@@ -253,17 +256,19 @@ def _(mo, solver):
 
 @app.cell
 def _(GRID, SEP, mo, play_rows, solver):
-    # Full resolution. The anchors leave two options: 'A' at (0, 2), or
-    # 'A'/'B' at (0, 4). No word fits 'AC+++' or 'BC+++', and 'AC'/'BC' are
-    # not words, so nothing can be played at (0, 4). The only move is placing
-    # 'A' alone at (0, 2), forming AA across and ABAC down.
+    # Full resolution. The one-letter investigation leaves 'A' at (0, 2) or
+    # 'A'/'B' at (0, 4); only the first is completable. The anchors of the
+    # fourth line and last column also complete CAB over the existing C —
+    # plays the previous line-scan approach missed.
     plays = solver.find_plays(GRID, SEP, "ABCDE", 0)
     mo.md(
         f"""
         ### 8. Full resolution: {len(plays)} plays (rack `ABCDE`)
 
-        Both plays place the same single `A` at (0, 2) and score
-        `AA + ABAC = 2 + 8 = 10` (main word + cross word). Each `Play` exposes
+        The first two plays place the same single `A` at (0, 2) and score
+        `AA + ABAC = 2 + 8 = 10` (main word + cross word). The two `CAB`
+        plays complete the word over the `C` already on the board, through
+        the anchors at (3, 3) and (2, 4). Each `Play` exposes
         `word`, `score`, `row`, `col`, `horizontal`, `joker_positions` and
         the placed tiles.
         """

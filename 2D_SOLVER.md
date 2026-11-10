@@ -86,7 +86,14 @@ Let's try 'A' at position (0,2) : this both a vertical and horizontal position, 
 
 Maybe we will have better results with the 'A' or 'B' at position (0,4). This an horizontal anchor, meaning we can only form vertical word. We have to find a fit for either 'A C + + +', or 'B C + + +'. Infortunatly there are no playable word here, and 'AC' or 'BC' are not word themselves, so we can't play anything. 
 
-Thus the only thing we can do is placing an 'A' at position (0,2).
+So from the one-letter investigation alone, the only thing we can do is placing an 'A' at position (0,2).
+
+The full resolution however also finds the plays that connect through a tile
+they incorporate rather than through a one-letter anchor: the empty cell (3,3)
+sits right next to the 'C' of the fourth line, so a word placed there must
+continue over that 'C'. 'CAB' fits: 'A' at (3,3) and 'B' at (3,4) complete it
+(the cross word through the 'A' is 'AA', the 'B' forms no cross word).
+Symmetrically, 'CAB' goes down the last column over the 'C' at (1,4).
 
 ### Note for jokers
 
@@ -150,8 +157,33 @@ For instance 'ABAC' is a word as `full_map['A']['B']['A']['C']['#']` exists, whi
 
 Of course we need to handle things properly to avoid trying to index null. This way to do it is however not the most memory efficient as we fill the ending hashmap. Maybe we could save space having a hashmap like object return null regardless of the key. In the described structure, we store NUM_WORDS * N_LETTERS keys.
 
-From this structure, we can check if a word exist quite fast. To find which word we can make with our letters given a position, we then just have to try out on each position.
-For instance on this position : '++(B)+(C)++', and assuming we have both 'B' and 'C' available, 'B' can be in either first, second, or third place in the word. 'C' can be in 1,2,3 (then 'B' is 1),4 ('B' is 2) or 5th ('B' is 3) place. anyway all we do if trying different possible starts, and take into account the constraints correctly.
+From this structure, we can check if a word exists quite fast: one walk of
+the nested maps per letter.
+
+## Move generation (Appel & Jacobson)
+
+The full resolution follows the classic algorithm of Appel & Jacobson,
+"The world's fastest Scrabble program" (CACM 31(5), 1988), which the
+one-letter investigation above prepares:
+
+1. **cross-checks**: for every empty square, the set of letters forming a
+   legal word in the perpendicular direction (the one-letter investigation
+   above, stored as one bitmask per square and per direction). A square
+   with no perpendicular neighbour allows any letter;
+2. **anchors**: the empty squares adjacent to a tile. Every legal move
+   covers at least one anchor — it must touch the tiles already on the
+   board (the first move covers the center square instead);
+3. **left parts**: for each anchor, the tiles immediately to its left are
+   either the contiguous run already on the board, or a rack prefix placed
+   on the non-anchor squares left of it (at most `limit` of them, one per
+   such square);
+4. **extend right**: from each left part, a pruned walk of the dictionary
+   through the anchor: board tiles are consumed as is, rack tiles are
+   placed within their cross-check set, and every whole word reached is a
+   legal move. Each move is generated exactly once, at its own anchor.
+
+Jokers behave as the blanks of the paper: any letter may be drawn from
+them, scoring 0.
 
 
 

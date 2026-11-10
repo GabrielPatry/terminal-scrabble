@@ -123,22 +123,27 @@ The Rust extension (`terminal_scrabble._rust`) exposes a single
 ### 2D Board Solver
 
 `SolverDictionary` also solves the real 2D board, not just the rack.
-The algorithm follows the steps of `2D_SOLVER.md`:
+The algorithm is the classic move generator of Appel & Jacobson
+("The world's fastest Scrabble program", CACM 31(5), 1988), described in
+`2D_SOLVER.md`:
 
 1. the board is a fixed-length string, lines joined by a separator char
    (`'+'` = no letter, `'*'` = wildcard tile already on the board);
-2. for each row and column, the empty cells adjacent to a tile are found;
-3. **one-letter placing investigation**: for each adjacent cell, the letters
-   whose segment through the cell is a dictionary word — checked in
-   constant time on the **nested-map** (trie) dictionary structure. This
-   yields two anchor grids: the *horizontal anchors* (row check, constraining
+2. **cross-checks**: for each empty cell, the letters forming a dictionary
+   word in the segment through the cell — checked in constant time on the
+   **nested-map** (trie) dictionary structure, stored as one bitmask per
+   cell and per direction. This yields the two anchor grids of
+   `2D_SOLVER.md`: the *horizontal anchors* (row check, constraining
    vertical words) and the *vertical anchors* (column check, constraining
    horizontal words);
-4. **full resolution**: each line is resolved by a single **grouped walk**
-   of the nested map — one walk per word start consumes the line cell by
-   cell and finds every fitting word at once (all lengths), each placed
-   tile being validated by the anchor grid perpendicular to the word
-   direction. The dictionary is never scanned word by word;
+3. **anchors**: the empty cells adjacent to a tile — every legal move
+   covers at least one of them (the first move covers the center cell);
+4. **full resolution**: for each anchor, the *left parts* (the contiguous
+   run of tiles to its left, or rack prefixes on the non-anchor squares
+   left of it) are **extended rightwards** by a pruned walk of the trie —
+   board tiles are consumed as is, rack tiles are placed within their
+   cross-check set, and every whole word reached is a legal move, found
+   exactly once. The dictionary is never scanned word by word;
 5. plays are scored (main word + cross words, jokers score 0) and sorted
    by score.
 
@@ -196,6 +201,6 @@ The dictionary contains 411,429 words. Every search walks the nested-map
 structure only where the dictionary actually continues, so the whole
 dictionary is never scanned linearly:
 - `find_words` visits only the trie nodes reachable from the rack letters
-- `find_plays` runs one grouped walk per line start, pruned by the anchor
-  grids and the rack — an empty or single-word 15x15 board resolves in a
-  fraction of a second
+- `find_plays` walks the trie only from the anchors of each line, pruned
+  by the cross-check bitmasks and the rack — an empty or single-word 15x15
+  board resolves in a fraction of a second

@@ -169,15 +169,22 @@ def test_render_placements(solver: SolverDictionary) -> None:
 
 
 def test_find_plays(solver: SolverDictionary) -> None:
-    # full resolution of the 2D_SOLVER.md example: the only thing to do is
-    # placing an 'A' at (0, 2), forming AA horizontally and ABAC vertically
+    # full resolution of the 2D_SOLVER.md example: placing an 'A' at (0, 2)
+    # forms AA horizontally and ABAC vertically, and the anchor at (3, 3) —
+    # adjacent to the C of the fourth line — completes CAB twice (plays the
+    # previous line-scan approach missed: they connect through an
+    # incorporated tile, not through a one-letter anchor)
     plays = solver.find_plays(EXAMPLE_GRID, SEP, "ABCDE", 0)
     assert [(p.word, p.row, p.col, p.horizontal, p.score) for p in plays] == [
         ("AA", 0, 2, True, 10),
         ("ABAC", 0, 2, False, 10),
+        ("CAB", 3, 2, True, 7),
+        ("CAB", 1, 4, False, 7),
     ]
     assert plays[0].placed == [(0, 2, "A")]
     assert plays[1].placed == [(0, 2, "A")]
+    assert plays[2].placed == [(3, 3, "A"), (3, 4, "B")]
+    assert plays[3].placed == [(2, 4, "A"), (3, 4, "B")]
     # BAC on line 0 is blocked: BBAC would have to exist vertically
     assert all(p.word != "BAC" for p in plays)
 

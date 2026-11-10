@@ -32,7 +32,7 @@ class Play:
     ) -> None: ...
 
 class SolverDictionary:
-    """Dictionary with the nested-map and sorted structures used by the 2D solver."""
+    """Dictionary with the trie structures used by the 2D solver."""
 
     def __init__(self, dict_path: str) -> None: ...
     @property
