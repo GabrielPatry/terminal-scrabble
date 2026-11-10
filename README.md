@@ -36,7 +36,18 @@ uv run terminal-scrabble ABC*
 
 # Multiple jokers
 uv run terminal-scrabble A**E
+
+# Terminal UI (TUI)
+uv run terminal-scrabble-tui
 ```
+
+### Terminal UI
+
+The project also ships a dedicated terminal user interface built with
+[Textual](https://textual.textualize.io/), launched with the
+`terminal-scrabble-tui` command. It offers an interactive way to search
+words and explore the solver without passing arguments on the command
+line.
 
 ### Letter Values
 

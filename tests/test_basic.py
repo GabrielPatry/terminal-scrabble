@@ -17,12 +17,12 @@ EXPECTED_WORDS = {"ABAC", "BAC", "BADE", "BEC", "CAB", "ABC", "AA", "AB"}
 
 
 @pytest.fixture(scope="module")
-def dictionary() -> Dictionary:
+def dictionary() -> SolverDictionary:
     """Load the test dictionary once for all tests in this module."""
-    return Dictionary(DICT_PATH)
+    return SolverDictionary(DICT_PATH)
 
 
-def test_dictionary_loading(dictionary: Dictionary) -> None:
+def test_dictionary_loading(dictionary: SolverDictionary) -> None:
     """Test that dictionary loads, deduplicates and uppercases correctly."""
     assert set(dictionary.words) == EXPECTED_WORDS
     assert len(dictionary.words) == len(EXPECTED_WORDS)
@@ -41,13 +41,13 @@ def test_basic_word_matching(dictionary: SolverDictionary) -> None:
         assert results[i - 1].score >= results[i].score
 
 
-def test_word_not_formable(dictionary: Dictionary) -> None:
+def test_word_not_formable(dictionary: SolverDictionary) -> None:
     """Test that words needing unavailable letters are not returned."""
     results = dictionary.find_words("Z")
     assert len(results) == 0
 
 
-def test_joker_matching(dictionary: Dictionary) -> None:
+def test_joker_matching(dictionary: SolverDictionary) -> None:
     """Test word matching with jokers."""
     results = dictionary.find_words("ABC*")
     assert {r.word for r in results} == {
@@ -63,7 +63,7 @@ def test_joker_matching(dictionary: Dictionary) -> None:
     assert {r.word for r in joker_words} == {"ABAC", "BEC", "AA"}
 
 
-def test_joker_positions(dictionary: Dictionary) -> None:
+def test_joker_positions(dictionary: SolverDictionary) -> None:
     """Test the exact joker positions and scores for joker-formed words."""
     results = dictionary.find_words("ABC*")
     by_word = {r.word: r for r in results}
@@ -84,22 +84,6 @@ def test_scoring(dictionary: SolverDictionary) -> None:
     assert by_word["CAB"].score == 7
     assert by_word["AB"].score == 4
     assert by_word["AB"].joker_positions == []
-
-
-def test_five_letters(dictionary: Dictionary) -> None:
-    """Test matching with more letters available."""
-    results = dictionary.find_words("ABCDE")
-    assert {r.word for r in results} == {
-        "ABC",
-        "BAC",
-        "CAB",
-        "AB",
-        "BADE",
-        "BEC",
-    }
-    by_word = {r.word: r for r in results}
-    assert by_word["BADE"].score == 7
-    assert by_word["BADE"].joker_positions == []
 
 
 def test_five_letters(dictionary: SolverDictionary) -> None:
