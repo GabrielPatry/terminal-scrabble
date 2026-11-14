@@ -115,17 +115,34 @@ async def test_backspace_steps_left_and_removes_letter() -> None:
         await pilot.pause()
 
 
-async def test_backspace_steps_up_after_vertical_typing() -> None:
+async def test_backspace_steps_up_with_shift() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press(*"AB")
-        await pilot.press("backspace")
+        await pilot.press("shift+backspace")
         await pilot.pause()
         assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 0)
         assert app.board_widget.board.get(1, 0) == "+"
         assert app.board_widget.board.get(0, 0) == "A"
         await pilot.pause()
+
+
+async def test_backspace_ignores_last_typed_letter_case() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press("a", "b", "B")
+        await pilot.pause()
+        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 2)
+        await pilot.press("backspace")
+        await pilot.pause()
+        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 1)
+        assert app.board_widget.board.get(0, 2) == "B"
+        await pilot.press("shift+backspace")
+        await pilot.pause()
+        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (0, 1)
+        assert app.board_widget.board.get(0, 1) == "+"
 
 
 async def test_submitting_rack_populates_suggestions() -> None:
@@ -235,6 +252,23 @@ async def test_overlay_covers_played_letters() -> None:
         await pilot.pause()
 
 
+async def test_preview_green_only_on_new_letters() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press("a", "b")
+        app.query_one("#side-input", Input).focus()
+        await pilot.press(*"C", "enter")
+        await pilot.pause()
+        app.query_one("#suggestions", ListView).focus()
+        await pilot.press("down")
+        await pilot.pause()
+        assert not app.board_widget.is_preview(0, 0)
+        assert not app.board_widget.is_preview(0, 1)
+        assert app.board_widget.is_preview(0, 2)
+        await pilot.pause()
+
+
 async def test_focusing_board_clears_overlay_before_typing() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
@@ -246,8 +280,10 @@ async def test_focusing_board_clears_overlay_before_typing() -> None:
         app.query_one("#suggestions", ListView).focus()
         await pilot.press("down")
         await pilot.pause()
-        row = app.board_widget.preview_cells[0].row
-        col = app.board_widget.preview_cells[0].col
+        cell = next(
+            c for c in app.board_widget.preview_cells if c.has_class("preview")
+        )
+        row, col = cell.row, cell.col
         assert app.board_widget.is_preview(row, col)
         app.board_widget.focus()
         await pilot.pause()

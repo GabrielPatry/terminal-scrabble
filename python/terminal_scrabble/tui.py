@@ -92,7 +92,6 @@ class BoardGrid(Static):
         self.board = Board()
         self.cursor_row = 0
         self.cursor_col = 0
-        self.vertical = False
         self.preview_cells: list[Cell] = []
         self.preview_word: str = ""
 
@@ -128,16 +127,15 @@ class BoardGrid(Static):
         col = min(max(self.cursor_col + dcol, 0), BOARD_SIZE - 1)
         self.update_cursor(row, col)
 
-    def place(self, tile: str, vertical: bool = False) -> None:
+    def place(self, tile: str) -> None:
         if self.is_preview(self.cursor_row, self.cursor_col):
             return
-        self.vertical = vertical
         self.board.place(self.cursor_row, self.cursor_col, tile)
         self.cell_at(self.cursor_row, self.cursor_col).set_tile(tile)
 
-    def backspace(self) -> None:
-        """Step back over the last placement and remove that tile."""
-        self.move_cursor(-1, 0) if self.vertical else self.move_cursor(0, -1)
+    def backspace(self, vertical: bool) -> None:
+        """Step back and remove the tile there, up when vertical."""
+        self.move_cursor(-1, 0) if vertical else self.move_cursor(0, -1)
         self.remove_tile()
 
     def remove_tile(self) -> None:
@@ -154,8 +152,15 @@ class BoardGrid(Static):
         """Whether the cell is currently covered by the overlay."""
         return self.cell_at(row, col).has_class("preview")
 
-    def show_preview(self, word: str, row: int, col: int, vertical: bool) -> None:
-        """Display a word overlay at its position, on top of played letters."""
+    def show_preview(
+        self,
+        word: str,
+        row: int,
+        col: int,
+        vertical: bool,
+        placed: set[tuple[int, int]] | None = None,
+    ) -> None:
+        """Display a word overlay; only its new letters get the green look."""
         self.clear_preview()
         self.preview_word = word
         for i, char in enumerate(word):
@@ -164,7 +169,8 @@ class BoardGrid(Static):
                 self.clear_preview()
                 return
             cell = self.cell_at(cell_row, cell_col)
-            cell.add_class("preview")
+            if (cell_row, cell_col) in (placed or set()):
+                cell.add_class("preview")
             cell.update(char)
             self.preview_cells.append(cell)
 
@@ -208,6 +214,7 @@ class SuggestionItem(ListItem):
         self.col = col
         self.vertical = vertical
         self.joker_positions = joker_positions or []
+        self.placed_cells: set[tuple[int, int]] = set()
 
     @property
     def display_word(self) -> str:
@@ -221,7 +228,7 @@ class SuggestionItem(ListItem):
     @classmethod
     def from_play(cls, play: Play) -> SuggestionItem:
         """Build a suggestion item from a solver play."""
-        return cls(
+        item = cls(
             play.word,
             play.score,
             play.row,
@@ -229,6 +236,8 @@ class SuggestionItem(ListItem):
             not play.horizontal,
             list(play.joker_positions),
         )
+        item.placed_cells = {(r, c) for r, c, _ in play.placed}
+        return item
 
 
 class SuggestionList(ListView):
@@ -321,8 +330,9 @@ class ScrabbleApp(App):
     def on_key(self, event: Key) -> None:
         if not self.board_widget.has_focus:
             return
-        if event.key == "backspace":
-            self.board_widget.backspace()
+        if event.key in ("backspace", "shift+backspace"):
+            vertical = event.key == "shift+backspace"
+            self.board_widget.backspace(vertical)
             self.refresh_input_state()
             return
         if len(event.key) != 1:
@@ -331,7 +341,7 @@ class ScrabbleApp(App):
         if not char.isalpha() and char != "*":
             return
         vertical = event.key.isupper()
-        self.board_widget.place(char, vertical)
+        self.board_widget.place(char)
         self.board_widget.advance(vertical)
         self.refresh_input_state()
 
@@ -394,7 +404,11 @@ class ScrabbleApp(App):
             return
         if event.control.has_focus:
             self.board_widget.show_preview(
-                item.display_word, item.row, item.col, item.vertical
+                item.display_word,
+                item.row,
+                item.col,
+                item.vertical,
+                item.placed_cells,
             )
 
 
