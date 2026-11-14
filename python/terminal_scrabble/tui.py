@@ -280,7 +280,6 @@ class ScrabbleApp(App):
             with Vertical(id="board-area"):
                 yield self.board_widget
             with Vertical(id="side"):
-                yield Label("", id="mode-indicator")
                 yield Label("Suggestions", id="side-title")
                 yield SuggestionList(id="suggestions")
                 yield Input(placeholder="letters: ABC*", id="side-input")
@@ -303,12 +302,9 @@ class ScrabbleApp(App):
         self.refresh_status()
 
     def refresh_status(self) -> None:
-        """Render the status line and the mode indicator."""
+        """Render the status line: base message plus the direction mode."""
         mode = "vertical" if self.board_widget.vertical else "horizontal"
         self.query_one("#side-status", Label).update(f"{self.status_message} | {mode}")
-        indicator = self.query_one("#mode-indicator", Label)
-        indicator.update(f"{mode} {'▼' if self.board_widget.vertical else '▶'}")
-        indicator.set_classes(f"mode {mode}")
 
     def solve(self, letters: str, jokers: int) -> list[Play]:
         """Ask the Rust solver for every playable word, best first."""

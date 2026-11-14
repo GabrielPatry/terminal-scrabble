@@ -52,18 +52,6 @@ Screen {
     display: none;
 }
 
-#mode-indicator {
-    text-style: bold;
-    content-align: center middle;
-    border: round $accent;
-    padding: 0 1;
-}
-
-#mode-indicator.vertical {
-    border: round $success;
-    color: $success;
-}
-
 #side-title {
     color: $text-muted;
 }

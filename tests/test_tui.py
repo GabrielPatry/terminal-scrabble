@@ -162,20 +162,7 @@ async def test_status_shows_direction_mode() -> None:
         await pilot.pause()
 
 
-async def test_mode_indicator_shows_direction() -> None:
-    app = make_app()
-    async with app.run_test(size=(170, 60)) as pilot:
-        app.board_widget.focus()
-        indicator = app.query_one("#mode-indicator", Label)
-        assert "horizontal" in str(indicator.render())
-        assert indicator.has_class("horizontal")
-        assert not indicator.has_class("vertical")
-        await pilot.press("ctrl+v")
-        await pilot.pause()
-        assert "vertical" in str(indicator.render())
-        assert indicator.has_class("vertical")
-        assert not indicator.has_class("horizontal")
-        await pilot.pause()
+
 
 
 async def test_submitting_rack_populates_suggestions() -> None:
