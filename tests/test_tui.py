@@ -5,8 +5,10 @@ from pathlib import Path
 from textual.geometry import Offset
 from textual.widgets import Input, ListView
 
+from terminal_scrabble._rust import Play
 from terminal_scrabble.grid import Board
 from terminal_scrabble.tui import (
+    MAX_SUGGESTIONS,
     ScrabbleApp,
     SuggestionItem,
     board_grid_string,
@@ -96,14 +98,33 @@ async def test_cursor_clamped_to_board() -> None:
         await pilot.pause()
 
 
-async def test_backspace_removes_letter() -> None:
+async def test_backspace_steps_left_and_removes_letter() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
-        await pilot.press("a")
-        await pilot.press("left", "backspace")
+        await pilot.press("a", "b")
+        await pilot.press("backspace")
+        await pilot.pause()
+        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (0, 1)
+        assert app.board_widget.board.get(0, 1) == "+"
+        assert app.board_widget.board.get(0, 0) == "A"
+        await pilot.press("backspace")
         await pilot.pause()
         assert app.board_widget.board.get(0, 0) == "+"
+        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (0, 0)
+        await pilot.pause()
+
+
+async def test_backspace_steps_up_after_vertical_typing() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press(*"AB")
+        await pilot.press("backspace")
+        await pilot.pause()
+        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 0)
+        assert app.board_widget.board.get(1, 0) == "+"
+        assert app.board_widget.board.get(0, 0) == "A"
         await pilot.pause()
 
 
@@ -263,14 +284,65 @@ async def test_suggestions_toggle() -> None:
         assert side.display
 
 
-async def test_letters_input_in_side_panel() -> None:
+async def test_letters_input_keeps_rack_after_enter() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"ABC*")
         await pilot.press("enter")
         await pilot.pause()
-        assert app.query_one("#side-input", Input).value == ""
+        assert app.query_one("#side-input", Input).value == "ABC*"
+
+
+async def test_input_fresh_after_solve_then_stale_on_change() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press("a", "b")
+        app.query_one("#side-input", Input).focus()
+        await pilot.press(*"C", "enter")
+        await pilot.pause()
+        rack_input = app.query_one("#side-input", Input)
+        assert rack_input.has_class("fresh")
+        assert not rack_input.has_class("stale")
+        rack_input.focus()
+        await pilot.press("D")
+        await pilot.pause()
+        assert rack_input.has_class("stale")
+        assert not rack_input.has_class("fresh")
+
+
+async def test_input_stale_when_board_changes() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press("a", "b")
+        app.query_one("#side-input", Input).focus()
+        await pilot.press(*"C", "enter")
+        await pilot.pause()
+        app.board_widget.focus()
+        await pilot.press("c")
+        await pilot.pause()
+        rack_input = app.query_one("#side-input", Input)
+        assert rack_input.has_class("stale")
+        assert not rack_input.has_class("fresh")
+
+
+async def test_suggestions_limited_to_max() -> None:
+    app = make_app()
+    plays = [
+        Play(f"W{i}", 100 - i, 0, 0, True, [], [(0, i, "A")])
+        for i in range(MAX_SUGGESTIONS + 10)
+    ]
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.set_suggestions(plays)
+        await pilot.pause()
+        assert (
+            len(app.query_one("#suggestions").query(SuggestionItem)) == MAX_SUGGESTIONS
+        )
+        assert (
+            app.status_message == f"showing top {MAX_SUGGESTIONS} of {len(plays)} plays"
+        )
 
 
 async def test_overlay_clears_when_list_loses_focus() -> None:

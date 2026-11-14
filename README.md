@@ -48,12 +48,15 @@ The project also ships a dedicated terminal user interface built with
 `terminal-scrabble-tui` command. The TUI is a full Scrabble solver:
 
 - Type lowercase letters to place tiles horizontally on the 15x15 board
-  (uppercase letters place vertically, backspace removes a tile, arrows or
-  clicks move the cursor).
+  (uppercase letters place vertically, backspace steps back and removes the
+  last tile, arrows or clicks move the cursor).
 - Enter your rack in the sidebar input (`ABC`, `AB*` with jokers) and press
   `enter`: the Rust 2D solver plays every legal word on the current board,
-  best score first.
-- Highlight a suggestion to preview the word at its board position (jokers
+  best score first. The rack stays visible after solving: its border is
+  green while the rack and board still match the last resolution, and
+  turns orange as soon as either changes.
+- At most the 50 best plays are listed (the status line reports the total);
+  highlight a suggestion to preview the word at its board position (jokers
   are shown as `*`); press `ctrl+s` to hide or show the sidebar.
 
 The TUI loads `dictionnary.txt` from the working directory (the same file

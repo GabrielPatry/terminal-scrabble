@@ -18,6 +18,7 @@ from terminal_scrabble.cli import get_dict_path
 from terminal_scrabble.grid import BOARD_SIZE, EMPTY, JOKER, Board
 
 SEP = "|"
+MAX_SUGGESTIONS = 50
 
 
 def board_grid_string(board: Board) -> str:
@@ -91,6 +92,7 @@ class BoardGrid(Static):
         self.board = Board()
         self.cursor_row = 0
         self.cursor_col = 0
+        self.vertical = False
         self.preview_cells: list[Cell] = []
         self.preview_word: str = ""
 
@@ -126,11 +128,17 @@ class BoardGrid(Static):
         col = min(max(self.cursor_col + dcol, 0), BOARD_SIZE - 1)
         self.update_cursor(row, col)
 
-    def place(self, tile: str) -> None:
+    def place(self, tile: str, vertical: bool = False) -> None:
         if self.is_preview(self.cursor_row, self.cursor_col):
             return
+        self.vertical = vertical
         self.board.place(self.cursor_row, self.cursor_col, tile)
         self.cell_at(self.cursor_row, self.cursor_col).set_tile(tile)
+
+    def backspace(self) -> None:
+        """Step back over the last placement and remove that tile."""
+        self.move_cursor(-1, 0) if self.vertical else self.move_cursor(0, -1)
+        self.remove_tile()
 
     def remove_tile(self) -> None:
         row, col = self.cursor_row, self.cursor_col
@@ -252,6 +260,7 @@ class ScrabbleApp(App):
         self.dict_path = dict_path or get_dict_path()
         self.dictionary = load_dictionary(self.dict_path)
         self.status_message = ""
+        self.submitted_signature: tuple[str, str] | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -288,13 +297,22 @@ class ScrabbleApp(App):
         return list(self.dictionary.find_plays(grid, SEP, letters, jokers))
 
     def set_suggestions(self, plays: list[Play]) -> None:
-        """Replace the suggestion list with the given plays."""
+        """Replace the suggestion list with the top plays."""
         suggestions = self.query_one("#suggestions", SuggestionList)
         suggestions.clear()
-        for play in plays:
+        for play in plays[:MAX_SUGGESTIONS]:
             suggestions.append(SuggestionItem.from_play(play))
+        self.set_status(self.suggestions_status(len(plays)))
         if not plays:
             suggestions.append(ListItem(Static("no plays found", classes="suggestion")))
+
+    def suggestions_status(self, total: int) -> str:
+        """Status line describing how many plays are shown."""
+        if not total:
+            return "no plays found"
+        if total > MAX_SUGGESTIONS:
+            return f"showing top {MAX_SUGGESTIONS} of {total} plays"
+        return f"{total} plays"
 
     def action_toggle_suggestions(self) -> None:
         """Show or hide the suggestions sidebar."""
@@ -304,7 +322,8 @@ class ScrabbleApp(App):
         if not self.board_widget.has_focus:
             return
         if event.key == "backspace":
-            self.board_widget.remove_tile()
+            self.board_widget.backspace()
+            self.refresh_input_state()
             return
         if len(event.key) != 1:
             return
@@ -312,21 +331,51 @@ class ScrabbleApp(App):
         if not char.isalpha() and char != "*":
             return
         vertical = event.key.isupper()
-        self.board_widget.place(char)
+        self.board_widget.place(char, vertical)
         self.board_widget.advance(vertical)
+        self.refresh_input_state()
+
+    def rack_signature(self) -> tuple[str, str]:
+        """What the last solve depends on: the rack and the board."""
+        rack = self.query_one("#side-input", Input).value
+        return rack, board_grid_string(self.board_widget.board)
+
+    def refresh_input_state(self) -> None:
+        """Colour the rack input: green when matching the last solve."""
+        input_widget = self.query_one("#side-input", Input)
+        state = self.rack_state()
+        input_widget.set_class(state == "fresh", "fresh")
+        input_widget.set_class(state == "stale", "stale")
+
+    def rack_state(self) -> str:
+        """`fresh` when unchanged since the solve, `stale` otherwise."""
+        if self.submitted_signature is None:
+            return "neutral"
+        if self.rack_signature() == self.submitted_signature:
+            return "fresh"
+        return "stale"
 
     @on(Input.Submitted, "#side-input")
     def on_letters_submitted(self, event: Input.Submitted) -> None:
         """Solve for the submitted rack and refresh the suggestions."""
         letters, jokers = parse_rack(event.value)
-        event.input.value = ""
         try:
             plays = self.solve(letters, jokers)
         except ValueError as e:
             plays = []
+            self.set_suggestions(plays)
             self.set_status(str(e))
-        self.set_suggestions(plays)
+        else:
+            self.set_suggestions(plays)
+        self.submitted_signature = self.rack_signature()
+        self.refresh_input_state()
         self.query_one("#suggestions", SuggestionList).focus()
+
+    @on(Input.Changed, "#side-input")
+    def on_rack_changed(self, event: Input.Changed) -> None:
+        """The rack no longer matches the last solve."""
+        event.stop()
+        self.refresh_input_state()
 
     @on(Cell.Clicked)
     def on_cell_clicked(self, event: Cell.Clicked) -> None:

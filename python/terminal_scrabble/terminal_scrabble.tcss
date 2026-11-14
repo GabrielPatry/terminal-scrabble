@@ -65,6 +65,14 @@ Screen {
     border: round $accent;
 }
 
+#side-input.fresh {
+    border: round $success;
+}
+
+#side-input.stale {
+    border: round $warning;
+}
+
 #side-status {
     color: $text-muted;
     margin-top: 1;
