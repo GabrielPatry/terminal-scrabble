@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import ClassVar
 
 from textual import on
@@ -12,17 +13,35 @@ from textual.events import Blur, Key
 from textual.message import Message
 from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, Static
 
-from terminal_scrabble.grid import BOARD_SIZE, EMPTY, Board
+from terminal_scrabble._rust import Play, SolverDictionary
+from terminal_scrabble.cli import get_dict_path
+from terminal_scrabble.grid import BOARD_SIZE, EMPTY, JOKER, Board
 
-PLACEHOLDER_SUGGESTIONS = [
-    ("OXYGEN", 17, 1, 2, False),
-    ("ZEPHYR", 23, 4, 8, True),
-    ("QUARTZ", 24, 10, 1, False),
-    ("JOKER", 15, 7, 7, True),
-    ("BLIMP", 11, 12, 4, False),
-    ("MYTH", 12, 2, 11, True),
-    ("QWERTY", 22, 14, 8, False),
-]
+SEP = "|"
+
+
+def board_grid_string(board: Board) -> str:
+    """Board as the row-per-line string consumed by the Rust solver."""
+    flat = board.to_string()
+    rows = [flat[r * BOARD_SIZE : (r + 1) * BOARD_SIZE] for r in range(BOARD_SIZE)]
+    return SEP.join(rows)
+
+
+def parse_rack(text: str) -> tuple[str, int]:
+    """Split a rack into its letters and its number of jokers."""
+    jokers = text.count(JOKER)
+    letters = "".join(c for c in text.upper() if c.isalpha())
+    return letters, jokers
+
+
+def load_dictionary(path: str) -> SolverDictionary | None:
+    """Load the solver dictionary, returning None when unavailable."""
+    if not os.path.exists(path):
+        return None
+    try:
+        return SolverDictionary(path)
+    except ValueError:
+        return None
 
 
 class Cell(Static):
@@ -166,13 +185,42 @@ class SuggestionItem(ListItem):
     """A suggested word with its score and board position for the overlay."""
 
     def __init__(
-        self, word: str, score: int, row: int, col: int, vertical: bool
+        self,
+        word: str,
+        score: int,
+        row: int,
+        col: int,
+        vertical: bool,
+        joker_positions: list[int] | None = None,
     ) -> None:
         super().__init__(Static(f"{word}  {score}", classes="suggestion"))
         self.word = word
+        self.score = score
         self.row = row
         self.col = col
         self.vertical = vertical
+        self.joker_positions = joker_positions or []
+
+    @property
+    def display_word(self) -> str:
+        """The word as it should be previewed, jokers made visible."""
+        chars = list(self.word)
+        for pos in self.joker_positions:
+            if pos < len(chars):
+                chars[pos] = JOKER
+        return "".join(chars)
+
+    @classmethod
+    def from_play(cls, play: Play) -> SuggestionItem:
+        """Build a suggestion item from a solver play."""
+        return cls(
+            play.word,
+            play.score,
+            play.row,
+            play.col,
+            not play.horizontal,
+            list(play.joker_positions),
+        )
 
 
 class SuggestionList(ListView):
@@ -198,9 +246,12 @@ class ScrabbleApp(App):
         Binding("tab", "app.focus_next", "Focus next", show=False),
     ]
 
-    def __init__(self) -> None:
+    def __init__(self, dict_path: str | None = None) -> None:
         super().__init__()
         self.board_widget = BoardGrid()
+        self.dict_path = dict_path or get_dict_path()
+        self.dictionary = load_dictionary(self.dict_path)
+        self.status_message = ""
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -209,18 +260,41 @@ class ScrabbleApp(App):
                 yield self.board_widget
             with Vertical(id="side"):
                 yield Label("Suggestions", id="side-title")
-                yield SuggestionList(
-                    *(
-                        SuggestionItem(word, score, row, col, vertical)
-                        for word, score, row, col, vertical in PLACEHOLDER_SUGGESTIONS
-                    ),
-                    id="suggestions",
-                )
+                yield SuggestionList(id="suggestions")
                 yield Input(placeholder="letters: ABC*", id="side-input")
+                yield Label("", id="side-status")
         yield Footer()
 
     def on_mount(self) -> None:
+        self.set_status()
         self.board_widget.focus()
+
+    def set_status(self, message: str = "") -> None:
+        """Show dictionary state, or an ad-hoc message, in the sidebar."""
+        if not message:
+            message = (
+                f"dictionary: {self.dict_path}"
+                if self.dictionary
+                else f"no dictionary at {self.dict_path}"
+            )
+        self.status_message = message
+        self.query_one("#side-status", Label).update(message)
+
+    def solve(self, letters: str, jokers: int) -> list[Play]:
+        """Ask the Rust solver for every playable word, best first."""
+        if self.dictionary is None or not (letters or jokers):
+            return []
+        grid = board_grid_string(self.board_widget.board)
+        return list(self.dictionary.find_plays(grid, SEP, letters, jokers))
+
+    def set_suggestions(self, plays: list[Play]) -> None:
+        """Replace the suggestion list with the given plays."""
+        suggestions = self.query_one("#suggestions", SuggestionList)
+        suggestions.clear()
+        for play in plays:
+            suggestions.append(SuggestionItem.from_play(play))
+        if not plays:
+            suggestions.append(ListItem(Static("no plays found", classes="suggestion")))
 
     def action_toggle_suggestions(self) -> None:
         """Show or hide the suggestions sidebar."""
@@ -243,9 +317,16 @@ class ScrabbleApp(App):
 
     @on(Input.Submitted, "#side-input")
     def on_letters_submitted(self, event: Input.Submitted) -> None:
-        """Placeholder handler: dynamic suggestions come with the solver."""
+        """Solve for the submitted rack and refresh the suggestions."""
+        letters, jokers = parse_rack(event.value)
         event.input.value = ""
-        self.board_widget.focus()
+        try:
+            plays = self.solve(letters, jokers)
+        except ValueError as e:
+            plays = []
+            self.set_status(str(e))
+        self.set_suggestions(plays)
+        self.query_one("#suggestions", SuggestionList).focus()
 
     @on(Cell.Clicked)
     def on_cell_clicked(self, event: Cell.Clicked) -> None:
@@ -263,7 +344,9 @@ class ScrabbleApp(App):
             self.board_widget.clear_preview()
             return
         if event.control.has_focus:
-            self.board_widget.show_preview(item.word, item.row, item.col, item.vertical)
+            self.board_widget.show_preview(
+                item.display_word, item.row, item.col, item.vertical
+            )
 
 
 def main() -> None:

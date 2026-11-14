@@ -64,3 +64,8 @@ Screen {
     margin-top: 1;
     border: round $accent;
 }
+
+#side-status {
+    color: $text-muted;
+    margin-top: 1;
+}

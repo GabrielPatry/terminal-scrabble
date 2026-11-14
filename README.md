@@ -45,9 +45,19 @@ uv run terminal-scrabble-tui
 
 The project also ships a dedicated terminal user interface built with
 [Textual](https://textual.textualize.io/), launched with the
-`terminal-scrabble-tui` command. It offers an interactive way to search
-words and explore the solver without passing arguments on the command
-line.
+`terminal-scrabble-tui` command. The TUI is a full Scrabble solver:
+
+- Type lowercase letters to place tiles horizontally on the 15x15 board
+  (uppercase letters place vertically, backspace removes a tile, arrows or
+  clicks move the cursor).
+- Enter your rack in the sidebar input (`ABC`, `AB*` with jokers) and press
+  `enter`: the Rust 2D solver plays every legal word on the current board,
+  best score first.
+- Highlight a suggestion to preview the word at its board position (jokers
+  are shown as `*`); press `ctrl+s` to hide or show the sidebar.
+
+The TUI loads `dictionnary.txt` from the working directory (the same file
+the CLI uses); the sidebar shows a status message when it cannot be found.
 
 ### Letter Values
 
