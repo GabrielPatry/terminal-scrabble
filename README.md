@@ -48,7 +48,8 @@ The project also ships a dedicated terminal user interface built with
 `terminal-scrabble-tui` command. The TUI is a full Scrabble solver:
 
 - Type letters to place tiles on the 15x15 board; arrows or clicks move
-  the cursor. `ctrl+v` toggles the direction mode, shown in the status line:
+  the cursor. `ctrl+v` toggles the direction mode, shown by the indicator at
+  the top of the sidebar (green `vertical ▼` or orange `horizontal ▶`):
   in horizontal mode typing advances right and `backspace` steps left to
   remove the previous tile; in vertical mode typing advances down and
   `backspace` steps up. The letter case never affects the direction.
