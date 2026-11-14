@@ -47,10 +47,11 @@ The project also ships a dedicated terminal user interface built with
 [Textual](https://textual.textualize.io/), launched with the
 `terminal-scrabble-tui` command. The TUI is a full Scrabble solver:
 
-- Type lowercase letters to place tiles horizontally on the 15x15 board
-  (uppercase letters place vertically, arrows or clicks move the cursor).
-  `backspace` steps left and removes the tile there; `shift+backspace` does
-  the same upwards.
+- Type letters to place tiles on the 15x15 board; arrows or clicks move
+  the cursor. `ctrl+v` toggles the direction mode, shown in the status line:
+  in horizontal mode typing advances right and `backspace` steps left to
+  remove the previous tile; in vertical mode typing advances down and
+  `backspace` steps up. The letter case never affects the direction.
 - Enter your rack in the sidebar input (`ABC`, `AB*` with jokers) and press
   `enter`: the Rust 2D solver plays every legal word on the current board,
   best score first. The rack stays visible after solving: its border is

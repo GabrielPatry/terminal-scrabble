@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from textual.geometry import Offset
-from textual.widgets import Input, ListView
+from textual.widgets import Input, Label, ListView
 
 from terminal_scrabble._rust import Play
 from terminal_scrabble.grid import Board
@@ -67,14 +67,14 @@ async def test_lowercase_advances_horizontally() -> None:
         await pilot.pause()
 
 
-async def test_uppercase_advances_vertically() -> None:
+async def test_uppercase_letters_also_follow_mode() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
         await pilot.press(*"AB")
         await pilot.pause()
         assert app.board_widget.board.get(0, 0) == "A"
-        assert app.board_widget.board.get(1, 0) == "B"
+        assert app.board_widget.board.get(0, 1) == "B"
         await pilot.pause()
 
 
@@ -115,12 +115,18 @@ async def test_backspace_steps_left_and_removes_letter() -> None:
         await pilot.pause()
 
 
-async def test_backspace_steps_up_with_shift() -> None:
+async def test_vertical_mode_types_and_deletes_upwards() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
-        await pilot.press(*"AB")
-        await pilot.press("shift+backspace")
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert app.board_widget.vertical
+        await pilot.press("a", "b")
+        await pilot.pause()
+        assert app.board_widget.board.get(0, 0) == "A"
+        assert app.board_widget.board.get(1, 0) == "B"
+        await pilot.press("backspace")
         await pilot.pause()
         assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 0)
         assert app.board_widget.board.get(1, 0) == "+"
@@ -128,21 +134,32 @@ async def test_backspace_steps_up_with_shift() -> None:
         await pilot.pause()
 
 
-async def test_backspace_ignores_last_typed_letter_case() -> None:
+async def test_vertical_mode_toggles_back_to_horizontal() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
-        await pilot.press("a", "b", "B")
+        await pilot.press("ctrl+v", "ctrl+v")
         await pilot.pause()
-        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 2)
+        assert not app.board_widget.vertical
+        await pilot.press("a", "b")
+        await pilot.pause()
+        assert app.board_widget.board.get(0, 1) == "B"
         await pilot.press("backspace")
-        await pilot.pause()
-        assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (1, 1)
-        assert app.board_widget.board.get(0, 2) == "B"
-        await pilot.press("shift+backspace")
         await pilot.pause()
         assert (app.board_widget.cursor_row, app.board_widget.cursor_col) == (0, 1)
         assert app.board_widget.board.get(0, 1) == "+"
+
+
+async def test_status_shows_direction_mode() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        label = app.query_one("#side-status", Label)
+        assert "horizontal" in str(label.render())
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert "vertical" in str(label.render())
+        await pilot.pause()
 
 
 async def test_submitting_rack_populates_suggestions() -> None:
@@ -280,9 +297,7 @@ async def test_focusing_board_clears_overlay_before_typing() -> None:
         app.query_one("#suggestions", ListView).focus()
         await pilot.press("down")
         await pilot.pause()
-        cell = next(
-            c for c in app.board_widget.preview_cells if c.has_class("preview")
-        )
+        cell = next(c for c in app.board_widget.preview_cells if c.has_class("preview"))
         row, col = cell.row, cell.col
         assert app.board_widget.is_preview(row, col)
         app.board_widget.focus()

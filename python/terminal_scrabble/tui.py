@@ -92,6 +92,7 @@ class BoardGrid(Static):
         self.board = Board()
         self.cursor_row = 0
         self.cursor_col = 0
+        self.vertical = False
         self.preview_cells: list[Cell] = []
         self.preview_word: str = ""
 
@@ -133,9 +134,9 @@ class BoardGrid(Static):
         self.board.place(self.cursor_row, self.cursor_col, tile)
         self.cell_at(self.cursor_row, self.cursor_col).set_tile(tile)
 
-    def backspace(self, vertical: bool) -> None:
-        """Step back and remove the tile there, up when vertical."""
-        self.move_cursor(-1, 0) if vertical else self.move_cursor(0, -1)
+    def backspace(self) -> None:
+        """Step back against the current direction and remove that tile."""
+        self.move_cursor(-1, 0) if self.vertical else self.move_cursor(0, -1)
         self.remove_tile()
 
     def remove_tile(self) -> None:
@@ -145,8 +146,9 @@ class BoardGrid(Static):
         self.board.place(row, col, EMPTY)
         self.cell_at(row, col).clear_tile()
 
-    def advance(self, vertical: bool) -> None:
-        self.move_cursor(1, 0) if vertical else self.move_cursor(0, 1)
+    def advance(self) -> None:
+        """Move one cell along the current direction."""
+        self.move_cursor(1, 0) if self.vertical else self.move_cursor(0, 1)
 
     def is_preview(self, row: int, col: int) -> bool:
         """Whether the cell is currently covered by the overlay."""
@@ -260,6 +262,7 @@ class ScrabbleApp(App):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+s", "toggle_suggestions", "Suggestions"),
+        Binding("ctrl+v", "toggle_vertical", "Vertical", show=False),
         Binding("tab", "app.focus_next", "Focus next", show=False),
     ]
 
@@ -296,7 +299,12 @@ class ScrabbleApp(App):
                 else f"no dictionary at {self.dict_path}"
             )
         self.status_message = message
-        self.query_one("#side-status", Label).update(message)
+        self.refresh_status()
+
+    def refresh_status(self) -> None:
+        """Render the status line: base message plus the direction mode."""
+        mode = "vertical" if self.board_widget.vertical else "horizontal"
+        self.query_one("#side-status", Label).update(f"{self.status_message} | {mode}")
 
     def solve(self, letters: str, jokers: int) -> list[Play]:
         """Ask the Rust solver for every playable word, best first."""
@@ -327,12 +335,16 @@ class ScrabbleApp(App):
         """Show or hide the suggestions sidebar."""
         self.query_one("#side").toggle_class("hidden")
 
+    def action_toggle_vertical(self) -> None:
+        """Switch between horizontal and vertical placement."""
+        self.board_widget.vertical = not self.board_widget.vertical
+        self.refresh_status()
+
     def on_key(self, event: Key) -> None:
         if not self.board_widget.has_focus:
             return
-        if event.key in ("backspace", "shift+backspace"):
-            vertical = event.key == "shift+backspace"
-            self.board_widget.backspace(vertical)
+        if event.key == "backspace":
+            self.board_widget.backspace()
             self.refresh_input_state()
             return
         if len(event.key) != 1:
@@ -340,9 +352,8 @@ class ScrabbleApp(App):
         char = event.key.upper()
         if not char.isalpha() and char != "*":
             return
-        vertical = event.key.isupper()
         self.board_widget.place(char)
-        self.board_widget.advance(vertical)
+        self.board_widget.advance()
         self.refresh_input_state()
 
     def rack_signature(self) -> tuple[str, str]:
