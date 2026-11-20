@@ -5,6 +5,55 @@ CELL_COUNT = BOARD_SIZE * BOARD_SIZE
 EMPTY = "+"
 JOKER = "*"
 
+#: Premium squares of the standard Scrabble board, as its top half
+#: (rows 0-7); the bottom half mirrors it. Kinds: "DL"/"TL" double/triple
+#: letter, "DW"/"TW" double/triple word.
+_BONUS_TOP_HALF: dict[tuple[int, int], str] = {
+    (0, 0): "TW",
+    (0, 3): "DL",
+    (0, 7): "TW",
+    (0, 11): "DL",
+    (0, 14): "TW",
+    (1, 1): "DW",
+    (1, 5): "TL",
+    (1, 9): "TL",
+    (1, 13): "DW",
+    (2, 2): "DW",
+    (2, 6): "DL",
+    (2, 8): "DL",
+    (2, 12): "DW",
+    (3, 0): "DL",
+    (3, 3): "DW",
+    (3, 7): "DL",
+    (3, 11): "DW",
+    (3, 14): "DL",
+    (4, 4): "DW",
+    (4, 10): "DW",
+    (5, 1): "TL",
+    (5, 5): "TL",
+    (5, 9): "TL",
+    (5, 13): "TL",
+    (6, 2): "DL",
+    (6, 6): "DL",
+    (6, 8): "DL",
+    (6, 12): "DL",
+    (7, 0): "TW",
+    (7, 3): "DL",
+    (7, 7): "DW",
+    (7, 11): "DL",
+    (7, 14): "TW",
+}
+
+#: Short label shown on an empty premium cell.
+BONUS_LABELS: dict[str, str] = {"DL": "2L", "TL": "3L", "DW": "2W", "TW": "3W"}
+
+
+def bonus_at(row: int, col: int) -> str | None:
+    """Premium kind at (row, col): "DL"/"TL"/"DW"/"TW", or None."""
+    if not 0 <= row < BOARD_SIZE or not 0 <= col < BOARD_SIZE:
+        return None
+    return _BONUS_TOP_HALF.get((min(row, BOARD_SIZE - 1 - row), col))
+
 
 class Board:
     """Row-major grid stored as a flat list of single-character cells.

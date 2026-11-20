@@ -27,8 +27,29 @@ Screen {
     border: solid $primary-darken-1;
 }
 
+.cell.bonus-dl {
+    background: $primary-darken-1;
+    color: $text-muted;
+}
+
+.cell.bonus-tl {
+    background: $secondary-darken-1;
+    color: $text-muted;
+}
+
+.cell.bonus-dw {
+    background: $error-darken-1;
+    color: $text-muted;
+}
+
+.cell.bonus-tw {
+    background: $error-darken-3;
+    color: $text-muted;
+}
+
 .cell.tile {
     border: round $accent;
+    color: $text;
 }
 
 .cell.cursor {

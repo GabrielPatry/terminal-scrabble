@@ -8,6 +8,7 @@
 
 mod dictionary;
 mod grid2d;
+mod premium;
 mod solver;
 
 use pyo3::prelude::*;

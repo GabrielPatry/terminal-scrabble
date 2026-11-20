@@ -14,11 +14,13 @@
 //!    dictionary trie through the anchor — board tiles are consumed, rack
 //!    tiles are placed within their cross-check set — recording every
 //!    whole word. Each move is generated exactly once, at its anchor;
-//! 5. plays are scored (main word + cross words) and sorted by score.
+//! 5. plays are scored (main word + cross words, with the premium squares
+//!    of the standard 15x15 board) and sorted by score.
 //!
 //! Jokers behave as the blanks of the paper: any letter may be drawn from
 //! them, scoring 0. Board wildcard tiles (`'*'`) match any letter and
-//! score 0.
+//! score 0. A premium square only counts for a newly placed tile: never
+//! for a tile already on the board.
 
 use std::collections::HashSet;
 
@@ -28,6 +30,7 @@ use pyo3::prelude::*;
 use crate::dictionary::{load_and_validate_dictionary, rack_counts, TrieNode, WordIndex};
 use crate::get_letter_value;
 use crate::grid2d::{adjacent_positions, Grid2D, EMPTY, WILDCARD};
+use crate::premium::{premium_at, Premium};
 use crate::ScoredWord;
 
 /// A possible play: a dictionary word placed on the board, with its score.
@@ -37,7 +40,9 @@ pub struct Play {
     /// The dictionary word that is placed.
     #[pyo3(get)]
     pub word: String,
-    /// Scrabble score of the play (main word + cross words, jokers score 0).
+    /// Scrabble score of the play: main word + cross words, jokers score 0,
+    /// premium squares of the standard 15x15 board included (they only count
+    /// for newly placed tiles).
     #[pyo3(get)]
     pub score: u32,
     /// Row of the first cell of the word.
@@ -690,6 +695,11 @@ fn cross_run(
 /// Score a play: the main word plus every perpendicular cross word formed
 /// through a newly placed tile. Jokers and board wildcards score 0.
 ///
+/// Premium squares of the standard 15x15 board apply: a letter bonus
+/// multiplies the tile newly placed on it, a word bonus multiplies the
+/// whole word (several word bonuses stack) — and a premium never applies
+/// to a tile already on the board.
+///
 /// No board copy is needed: a cross word only runs over tiles that were
 /// already on the board (the other tiles of the play sit along the word,
 /// not across it), so the original grid is read directly.
@@ -701,14 +711,18 @@ fn score_play(
     word: &[char],
     joker_positions: &[usize],
 ) -> u32 {
-    /// Value of the word cell `k`: the tile already on the board when there
-    /// is one (wildcards score 0), else the placed letter (0 as a joker).
-    let cell_value = |k: usize| -> u32 {
-        let (r, c) = if horizontal {
+    let n = grid.size;
+    let cell_pos = |k: usize| -> (usize, usize) {
+        if horizontal {
             (line_idx, start + k)
         } else {
             (start + k, line_idx)
-        };
+        }
+    };
+    /// Value of the word cell `k`: the tile already on the board when there
+    /// is one (wildcards score 0), else the placed letter (0 as a joker).
+    let cell_value = |k: usize| -> u32 {
+        let (r, c) = cell_pos(k);
         match grid.get(r, c) {
             EMPTY => {
                 if joker_positions.contains(&k) {
@@ -721,36 +735,69 @@ fn score_play(
             fixed => get_letter_value(fixed),
         }
     };
-    let mut total = (0..word.len()).map(cell_value).sum();
-    // cross words through the newly placed tiles
+    /// Premium of word cell `k`, but only when its tile is newly placed:
+    /// a tile already on the board never re-triggers its square.
+    let placed_premium = |k: usize| -> Option<Premium> {
+        let (r, c) = cell_pos(k);
+        if grid.get(r, c) == EMPTY {
+            premium_at(n, r, c)
+        } else {
+            None
+        }
+    };
+    let letter_multiplier = |p: Option<Premium>| -> u32 {
+        match p {
+            Some(Premium::DoubleLetter) => 2,
+            Some(Premium::TripleLetter) => 3,
+            _ => 1,
+        }
+    };
+    let word_multiplier = |p: Option<Premium>| -> u32 {
+        match p {
+            Some(Premium::DoubleWord) => 2,
+            Some(Premium::TripleWord) => 3,
+            _ => 1,
+        }
+    };
+    // main word: letter values with the letter bonuses of the newly placed
+    // tiles, times the product of the word bonuses they cover
+    let mut letter_total: u32 = 0;
+    let mut word_mult: u32 = 1;
+    for k in 0..word.len() {
+        let premium = placed_premium(k);
+        letter_total += cell_value(k) * letter_multiplier(premium);
+        word_mult *= word_multiplier(premium);
+    }
+    let mut total = letter_total * word_mult;
+    // cross words through the newly placed tiles, each with the bonuses of
+    // the single square it was placed on
     let (dr, dc) = if horizontal {
         (1isize, 0isize)
     } else {
         (0isize, 1isize)
     };
     for k in 0..word.len() {
-        let (r, c) = if horizontal {
-            (line_idx, start + k)
-        } else {
-            (start + k, line_idx)
-        };
+        let (r, c) = cell_pos(k);
         if grid.get(r, c) != EMPTY {
             continue;
         }
-        let run = cross_run(grid.size, &grid.cells, r, c, dr, dc);
-        if !run.is_empty() {
-            total += cell_value(k)
-                + run
-                    .iter()
-                    .map(|&(rr, cc)| {
-                        if grid.get(rr, cc) == WILDCARD {
-                            0
-                        } else {
-                            get_letter_value(grid.get(rr, cc))
-                        }
-                    })
-                    .sum::<u32>();
+        let run = cross_run(n, &grid.cells, r, c, dr, dc);
+        if run.is_empty() {
+            continue;
         }
+        let premium = placed_premium(k);
+        let cross_letters = cell_value(k) * letter_multiplier(premium)
+            + run
+                .iter()
+                .map(|&(rr, cc)| {
+                    if grid.get(rr, cc) == WILDCARD {
+                        0
+                    } else {
+                        get_letter_value(grid.get(rr, cc))
+                    }
+                })
+                .sum::<u32>();
+        total += cross_letters * word_multiplier(premium);
     }
     total
 }
@@ -905,7 +952,8 @@ impl SolverDictionary {
         Ok(render_anchor_grids(&g, &anchors))
     }
 
-    /// Full resolution: every playable word with its score, best first.
+    /// Full resolution: every playable word with its score (premium squares
+    /// of the standard 15x15 board included), best first.
     pub fn find_plays(
         &self,
         grid: String,
@@ -1352,6 +1400,117 @@ mod tests {
         assert_eq!(score_play(&g, true, 0, 0, &word, &[]), 2);
         // with the L played as a joker, only A scores
         assert_eq!(score_play(&g, true, 0, 0, &word, &[2]), 1);
+    }
+
+    /// An empty 15x15 board, the size carrying the premium squares.
+    fn empty15() -> Grid2D {
+        Grid2D::parse(&vec!["+".repeat(15); 15].join("|"), '|').unwrap()
+    }
+
+    /// An empty 15x15 board with a single tile at `(r, c)`.
+    fn board15_with(r: usize, c: usize, tile: char) -> Grid2D {
+        let mut rows = vec!["+".repeat(15); 15];
+        let mut row: Vec<char> = rows[r].chars().collect();
+        row[c] = tile;
+        rows[r] = row.into_iter().collect();
+        Grid2D::parse(&rows.join("|"), '|').unwrap()
+    }
+
+    #[test]
+    fn test_score_play_premium_squares_15x15() {
+        let g = empty15();
+        let ab: Vec<char> = "AB".chars().collect();
+        // plain squares: no bonus
+        assert_eq!(score_play(&g, true, 5, 6, &ab, &[]), 4);
+        // the center (7, 7) is a double word: (1 + 3) * 2
+        assert_eq!(score_play(&g, true, 7, 6, &ab, &[]), 8);
+        assert_eq!(score_play(&g, true, 7, 7, &ab, &[]), 8);
+        assert_eq!(score_play(&g, false, 7, 6, &ab, &[]), 8);
+        // the corner (0, 0) is a triple word: (1 + 3) * 3
+        assert_eq!(score_play(&g, true, 0, 0, &ab, &[]), 12);
+        // (0, 3) is a double letter: only the A is doubled
+        assert_eq!(score_play(&g, true, 0, 3, &ab, &[]), 5);
+        // (1, 5) is a triple letter: only the A is tripled
+        assert_eq!(score_play(&g, true, 1, 5, &ab, &[]), 6);
+        // (1, 1) is a double word
+        assert_eq!(score_play(&g, true, 1, 1, &ab, &[]), 8);
+    }
+
+    #[test]
+    fn test_score_play_word_bonus_and_letter_bonus_combine() {
+        let g = empty15();
+        // ABAC on row 0 from (0, 0): the triple word at the corner multiplies
+        // the whole word and the double letter at (0, 3) doubles the C:
+        // (1 + 3 + 1 + 3*2) * 3
+        let abac: Vec<char> = "ABAC".chars().collect();
+        assert_eq!(score_play(&g, true, 0, 0, &abac, &[]), 33);
+    }
+
+    #[test]
+    fn test_score_play_board_tile_never_retriggers_premium() {
+        // the A on the triple-word corner is already on the board: the play
+        // AB over it scores plain 1 + 3 = 4, not (1 + 3) * 3
+        let g = board15_with(0, 0, 'A');
+        let ab: Vec<char> = "AB".chars().collect();
+        assert_eq!(score_play(&g, true, 0, 0, &ab, &[]), 4);
+    }
+
+    #[test]
+    fn test_score_play_cross_word_premiums() {
+        // B at (6, 5); AC on row 5 from (5, 5): the main word gets the triple
+        // letter on its A (3 + 3) and the cross word AB through that A gets
+        // the same letter bonus (3 + 3)
+        let g = board15_with(6, 5, 'B');
+        let ac: Vec<char> = "AC".chars().collect();
+        assert_eq!(score_play(&g, true, 5, 5, &ac, &[]), 12);
+        // B at (1, 7); AC on row 0 from (0, 7): the triple word multiplies
+        // both the main word (1 + 3) * 3 and the cross word AB (1 + 3) * 3
+        let g = board15_with(1, 7, 'B');
+        assert_eq!(score_play(&g, true, 0, 7, &ac, &[]), 24);
+    }
+
+    #[test]
+    fn test_score_play_joker_on_premium() {
+        let g = empty15();
+        let ab: Vec<char> = "AB".chars().collect();
+        // the joker on the double word scores 0, but the word bonus applies
+        assert_eq!(score_play(&g, true, 7, 6, &ab, &[1]), 2);
+        assert_eq!(score_play(&g, true, 7, 6, &ab, &[0, 1]), 0);
+        // a joker on a double letter: 0 * 2 = 0
+        assert_eq!(score_play(&g, true, 0, 3, &ab, &[0]), 3);
+    }
+
+    #[test]
+    fn test_solve_board_15x15_center_is_double_word() {
+        let idx = spec_index();
+        let g = empty15();
+        let plays = solve_board(&g, &rack("AB"), 0, &idx);
+        // every play must cover the center (7, 7), a double-word square
+        assert_eq!(plays.len(), 4);
+        assert!(plays.iter().all(|p| p.word == "AB" && p.score == 8));
+    }
+
+    #[test]
+    fn test_solve_board_15x15_premiums_on_new_tiles() {
+        let idx = spec_index();
+        // C at (7, 2): playing AB at (7, 0) spells ABC with the A on the
+        // triple-word square (7, 0) — (1 + 3 + 3) * 3 = 21
+        let g = board15_with(7, 2, 'C');
+        let plays = solve_board(&g, &rack("AB"), 0, &idx);
+        let abc = plays
+            .iter()
+            .find(|p| p.word == "ABC" && p.row == 7 && p.col == 0 && p.horizontal)
+            .expect("ABC at (7, 0)");
+        assert_eq!(abc.score, 21);
+        assert_eq!(abc.placed, vec![(7, 0, 'A'), (7, 1, 'B')]);
+        // CAB completed right of the C: the new A lands on the double letter
+        // (7, 3) — 3 + 2*1 + 3 = 8
+        let cab = plays
+            .iter()
+            .find(|p| p.word == "CAB" && p.row == 7 && p.col == 2 && p.horizontal)
+            .expect("CAB at (7, 2)");
+        assert_eq!(cab.score, 8);
+        assert_eq!(cab.placed, vec![(7, 3, 'A'), (7, 4, 'B')]);
     }
 
     #[test]

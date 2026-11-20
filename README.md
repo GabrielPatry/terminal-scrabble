@@ -7,6 +7,8 @@ A CLI word finder for Scrabble with Rust-accelerated matching.
 - Find all possible words from a set of letters
 - Support for jokers/wildcards (`*`)
 - Words sorted by Scrabble score (descending)
+- 2D board solver with the premium squares of the standard 15x15 board
+  (double/triple letter, double/triple word)
 - Fast matching using Rust
 
 ## Installation
@@ -63,6 +65,10 @@ The project also ships a dedicated terminal user interface built with
   the letters the play would add are highlighted in green, letters already
   on the board keep their look (jokers are shown as `*`); press `ctrl+s` to
   hide or show the sidebar.
+- The premium squares of the standard 15x15 board are shown on the grid as
+  small muted labels (`2L`, `3L`, `2W`, `3W`) on subtly tinted cells; the
+  label is replaced by the letter while a tile sits on the cell. Scores in
+  the suggestions already include these bonuses.
 
 The TUI loads `dictionnary.txt` from the working directory (the same file
 the CLI uses); the sidebar shows a status message when it cannot be found.
@@ -175,7 +181,11 @@ The algorithm is the classic move generator of Appel & Jacobson
    cross-check set, and every whole word reached is a legal move, found
    exactly once. The dictionary is never scanned word by word;
 5. plays are scored (main word + cross words, jokers score 0) and sorted
-   by score.
+   by score. On the standard 15x15 board the premium squares apply: a
+   letter bonus doubles/triples the tile newly placed on it, a word bonus
+   doubles/triples the whole word covering it (several word bonuses
+   stack), and a premium never counts for a tile already on the board.
+   Boards of any other size score plain letter values.
 
 ```python
 from terminal_scrabble._rust import SolverDictionary
