@@ -45,6 +45,58 @@ def test_suggestion_item_marks_jokers() -> None:
     assert item.display_word == "*AB"
 
 
+async def test_bonus_cells_show_labels() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        board = app.board_widget
+        corner = board.cell_at(0, 0)
+        assert corner.has_class("bonus-tw")
+        assert str(corner.render()) == "3W"
+        center = board.cell_at(7, 7)
+        assert center.has_class("bonus-dw")
+        assert str(center.render()) == "2W"
+        assert board.cell_at(0, 3).has_class("bonus-dl")
+        assert str(board.cell_at(0, 3).render()) == "2L"
+        assert board.cell_at(1, 5).has_class("bonus-tl")
+        assert str(board.cell_at(1, 5).render()) == "3L"
+        plain = board.cell_at(0, 1)
+        assert not any(cls.startswith("bonus") for cls in plain.classes)
+        assert str(plain.render()) == ""
+        await pilot.pause()
+
+
+async def test_tile_on_bonus_cell_hides_label_until_cleared() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press("a")  # (0, 0) is a triple-word square
+        await pilot.pause()
+        cell = app.board_widget.cell_at(0, 0)
+        assert cell.has_class("tile")
+        assert cell.has_class("bonus-tw")
+        assert str(cell.render()) == "A"
+        await pilot.press("backspace")
+        await pilot.pause()
+        assert not cell.has_class("tile")
+        assert str(cell.render()) == "3W"
+        await pilot.pause()
+
+
+async def test_suggestion_score_includes_word_bonus() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.query_one("#side-input", Input).focus()
+        await pilot.press(*"AB", "enter")
+        await pilot.pause()
+        items = list(app.query_one("#suggestions", ListView).query(SuggestionItem))
+        # on an empty board every play covers the center (7, 7), a double
+        # word: AB scores (1 + 3) * 2 = 8 instead of 4
+        ab = [item for item in items if item.word == "AB"]
+        assert ab
+        assert all(item.score == 8 for item in ab)
+        await pilot.pause()
+
+
 async def test_typing_letter_places_on_board() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
@@ -160,9 +212,6 @@ async def test_status_shows_direction_mode() -> None:
         await pilot.pause()
         assert "vertical" in str(label.render())
         await pilot.pause()
-
-
-
 
 
 async def test_submitting_rack_populates_suggestions() -> None:

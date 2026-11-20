@@ -15,7 +15,14 @@ from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, St
 
 from terminal_scrabble._rust import Play, SolverDictionary
 from terminal_scrabble.cli import get_dict_path
-from terminal_scrabble.grid import BOARD_SIZE, EMPTY, JOKER, Board
+from terminal_scrabble.grid import (
+    BOARD_SIZE,
+    BONUS_LABELS,
+    EMPTY,
+    JOKER,
+    Board,
+    bonus_at,
+)
 
 SEP = "|"
 MAX_SUGGESTIONS = 50
@@ -46,7 +53,7 @@ def load_dictionary(path: str) -> SolverDictionary | None:
 
 
 class Cell(Static):
-    """A single board cell widget: blank when empty, tile-styled when set."""
+    """A single board cell: bonus label when empty, tile-styled when set."""
 
     can_focus = False
 
@@ -62,9 +69,23 @@ class Cell(Static):
         super().__init__("", classes="cell")
         self.row = row
         self.col = col
+        self.bonus: str | None = bonus_at(row, col)
+        if self.bonus is not None:
+            self.add_class(f"bonus-{self.bonus.lower()}")
+        self.show_empty()
 
     def on_click(self) -> None:
         self.post_message(self.Clicked(self.row, self.col))
+
+    def empty_content(self) -> str:
+        """The bonus label of an empty premium cell, else blank."""
+        if self.bonus is None:
+            return ""
+        return BONUS_LABELS[self.bonus]
+
+    def show_empty(self) -> None:
+        """Show the cell as empty: its bonus label if it is a premium one."""
+        self.update(self.empty_content())
 
     def set_tile(self, tile: str) -> None:
         self.add_class("tile")
@@ -72,7 +93,7 @@ class Cell(Static):
 
     def clear_tile(self) -> None:
         self.remove_class("tile")
-        self.update("")
+        self.show_empty()
 
 
 class BoardGrid(Static):
@@ -181,7 +202,10 @@ class BoardGrid(Static):
         for cell in self.preview_cells:
             cell.remove_class("preview")
             tile = self.board.get(cell.row, cell.col)
-            cell.update("" if tile == EMPTY else tile)
+            if tile == EMPTY:
+                cell.show_empty()
+            else:
+                cell.update(tile)
         self.preview_cells = []
 
     def action_cursor_up(self) -> None:
