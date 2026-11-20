@@ -44,7 +44,6 @@ src = ["python"]
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
-    "marimo",
     "pytest",
     "pytest-asyncio>=1.4.1",
     "ruff",
