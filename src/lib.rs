@@ -1,10 +1,7 @@
 //! Python extension module: the dictionary and the 2D board solver.
 //!
-//! Everything dictionary-related lives in `dictionary.rs` (the nested-map
-//! structure of `2D_SOLVER.md` and its lookups) and `solver.rs` (the board
-//! solver and the `SolverDictionary` Python class). This module only keeps
-//! the letter values, the `ScoredWord` result type and the module
-//! registration.
+//! Dictionary lookups live in `dictionary.rs`, the board solver and the
+//! `SolverDictionary` Python class in `solver.rs`.
 
 mod dictionary;
 mod grid2d;

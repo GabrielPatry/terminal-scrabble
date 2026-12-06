@@ -17,8 +17,8 @@ wheels/
 *.pyd
 *.dll
 
-# dictionnary
-dictionnary.txt
+# dictionary
+dictionary.txt
 
 # marimo generated files
 __marimo__

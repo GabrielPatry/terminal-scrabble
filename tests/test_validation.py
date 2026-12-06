@@ -1,6 +1,6 @@
 """Tests for the board validation rules (live while typing, strict on blur).
 
-Based on `test_dictionnary.txt`: ABAC, BAC, BADE, BEC, CAB, ABC, AA, AB.
+Based on `test_dictionary.txt`: ABAC, BAC, BADE, BEC, CAB, ABC, AA, AB.
 """
 
 from pathlib import Path
@@ -19,7 +19,7 @@ from terminal_scrabble.validation import (
     unknown_word_runs,
 )
 
-DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionnary.txt")
+DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionary.txt")
 
 
 @pytest.fixture(scope="module")

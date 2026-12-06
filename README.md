@@ -27,7 +27,7 @@ It should fetch the dependencies and build the Rust core.
 
 You can then download a dictionary in `.txt` format for the language you want: https://github.com/kamilmielnik/scrabble-dictionaries/tree/master
 
-And put it in the root of the project with the name `dictionnary.txt`.
+And put it in the root of the project with the name `dictionary.txt`.
 
 The TUI can then be launched using:
 
@@ -72,4 +72,4 @@ A few features remain before a first complete version:
 - track words played, and implement replay/unplay word
 - ship dictionaries directly, and implement a language selector
 - prebuilt wheels
-- allow to load more that 50 words from the TUI
+- allow to load more than 50 words from the TUI

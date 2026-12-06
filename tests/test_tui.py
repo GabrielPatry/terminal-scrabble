@@ -18,7 +18,7 @@ from terminal_scrabble.tui import (
     parse_rack,
 )
 
-DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionnary.txt")
+DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionary.txt")
 
 CENTER = 7
 

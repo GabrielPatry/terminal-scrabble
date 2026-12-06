@@ -9,14 +9,14 @@ from terminal_scrabble._rust import SolverDictionary
 def get_dict_path() -> str:
     """Get the path to the dictionary file."""
     possible_paths = [
-        "dictionnary.txt",  # we will consider this aspect later
+        "dictionary.txt",
     ]
 
     for path in possible_paths:
         if os.path.exists(path):
             return path
 
-    return "dictionnary.txt"  # Default
+    return "dictionary.txt"  # Default
 
 
 def format_joker_info(joker_positions: list[int]) -> str:

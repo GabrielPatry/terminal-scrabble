@@ -1,13 +1,9 @@
 //! Dictionary loading and the lookup structures used by the 2D solver.
 //!
-//! Following the *Implementation* section of `2D_SOLVER.md`, the words are
-//! stored in a nested-map structure (a prefix trie): each node maps a letter
-//! to the next node. A non-null entry only means that some word *starts*
-//! with the letters walked so far — it is a prefix matcher. To also answer
-//! "is this a full word?", the structure includes an end-of-sequence
-//! character ([`EOS`]) among the possible letters: `full_map['A']['B']['#']`
-//! exists exactly when `AB` is a word.
-//!
+//! Words are stored in a prefix trie: each node maps a letter to the next
+//! node, and a node only exists when some word starts with the letters
+//! walked so far. A full word is marked by an end-of-sequence entry among
+//! the children: `A -> B -> '#'` exists exactly when `AB` is a word.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -49,16 +45,12 @@ pub fn load_and_validate_dictionary(path: &str) -> io::Result<Vec<String>> {
     Ok(words)
 }
 
-/// Index of the end-of-sequence entry among the children of a node. The
-/// end-of-sequence character itself is any special char that is not a
-/// letter (`'#'` in `2D_SOLVER.md`); it is included among the possible
-/// letters of the nested map, so that a sequence is a full word exactly
-/// when its walk ends on an end-of-sequence entry.
+/// Index of the end-of-sequence entry among the children of a node: a
+/// sequence is a full word exactly when its walk ends on that entry.
 const EOS_IDX: usize = 26;
 
-/// One level of the nested-map structure: for each letter `A`-`Z` (plus the
-/// end-of-sequence char), the next level, or `None` when no word continues
-/// with that character — the `null` of the nested dictionaries of the spec.
+/// One level of the trie: for each letter `A`-`Z` (plus the end-of-sequence
+/// char), the next level, or `None` when no word continues with it.
 #[derive(Default)]
 pub(crate) struct TrieNode {
     children: [Option<Box<TrieNode>>; 27],
@@ -73,7 +65,7 @@ impl TrieNode {
         }
     }
 
-    /// Does a full word end on this node? (its end-of-sequence entry)
+    /// Does a full word end on this node?
     pub(crate) fn is_word(&self) -> bool {
         self.children[EOS_IDX].is_some()
     }
@@ -89,7 +81,9 @@ impl TrieNode {
                 .iter()
                 .flatten()
                 .any(|child| child.matches_from(pattern, i + 1)),
-            c => self.child(c).is_some_and(|n| n.matches_from(pattern, i + 1)),
+            c => self
+                .child(c)
+                .is_some_and(|n| n.matches_from(pattern, i + 1)),
         }
     }
 
@@ -109,14 +103,13 @@ impl TrieNode {
     }
 }
 
-/// The dictionary as the nested-map structure of `2D_SOLVER.md`:
-/// `full_map['A']['B']...` walks one node per letter.
+/// The dictionary trie: walking `root['A']['B']...` follows one node per letter.
 pub struct WordTrie {
     root: TrieNode,
 }
 
 impl WordTrie {
-    /// The root of the nested map (the empty prefix).
+    /// The root of the trie (the empty prefix).
     pub(crate) fn root(&self) -> &TrieNode {
         &self.root
     }
@@ -135,8 +128,7 @@ impl WordTrie {
         WordTrie { root }
     }
 
-    /// Does at least one word start with `prefix`? (the nested maps are
-    /// non-null — this is the prefix matching of the spec)
+    /// Does at least one word start with `prefix`?
     pub fn has_prefix(&self, prefix: &str) -> bool {
         let mut node = &self.root;
         for c in prefix.chars() {
@@ -148,7 +140,7 @@ impl WordTrie {
         true
     }
 
-    /// Is `word` a full dictionary word? (its walk ends on an EOS entry)
+    /// Is `word` a full dictionary word?
     pub fn contains(&self, word: &str) -> bool {
         self.matches(&word.chars().collect::<Vec<_>>())
     }
@@ -170,7 +162,7 @@ impl WordTrie {
 pub struct WordIndex {
     /// All words sorted lexicographically.
     words_lex: Vec<String>,
-    /// The nested-map structure for the prefix and word existence checks.
+    /// The trie used for the prefix and word existence checks.
     trie: WordTrie,
 }
 
@@ -180,7 +172,10 @@ impl WordIndex {
         words.sort_unstable();
         words.dedup();
         let trie = WordTrie::new(&words);
-        Self { words_lex: words, trie }
+        Self {
+            words_lex: words,
+            trie,
+        }
     }
 
     /// All words, sorted lexicographically.
@@ -210,16 +205,14 @@ impl WordIndex {
         self.trie.has_prefix_matching(pattern)
     }
 
-    /// The nested-map structure itself, for the grouped walks of the solver.
+    /// The trie itself, for the grouped walks of the solver.
     pub(crate) fn trie(&self) -> &WordTrie {
         &self.trie
     }
 
     /// All the radicals that can be built from the multiset `letters`, using
     /// at most `jokers` wildcards: every non-empty sequence the player can
-    /// assemble that at least one dictionary word starts with. One walk of
-    /// the nested map finds them all at once — the grouped version of
-    /// trying every letter combination at every board position.
+    /// assemble that at least one dictionary word starts with.
     pub fn find_radicals(&self, letters: &[char], jokers: usize) -> Vec<String> {
         let mut counts = rack_counts(letters);
         let mut radical = Vec::new();
@@ -257,23 +250,27 @@ impl WordIndex {
     /// All the dictionary words that can be built from the multiset
     /// `letters`, using at most `jokers` wildcards for the missing letters.
     /// Returns each word with the indices played as jokers (empty when
-    /// none). The search is a depth-first walk of the nested-map structure:
-    /// at each level we descend with every letter still available in the
-    /// rack — or with a joker when the rack has none left — so each word
-    /// uses as few jokers as possible and is found exactly once.
+    /// none). The search is a depth-first walk of the trie: at each level
+    /// we descend with every letter still available in the rack — or with
+    /// a joker when the rack has none left — so each word uses as few
+    /// jokers as possible and is found exactly once.
     pub fn find_words(&self, letters: &[char], jokers: usize) -> Vec<(String, Vec<usize>)> {
         let mut counts = rack_counts(letters);
         let mut out = Vec::new();
-        find_from(&self.trie.root, &mut counts, jokers, &mut Vec::new(), &mut out);
+        find_from(
+            &self.trie.root,
+            &mut counts,
+            jokers,
+            &mut Vec::new(),
+            &mut out,
+        );
         out
     }
-
 }
 
-/// Depth-first search over the trie from `node`: record the word ending
-/// here (if any), then descend with every usable letter. `word` accumulates
-/// the walked letters with a flag telling whether each one was played as a
-/// joker.
+/// Depth-first walk of the trie: record the word ending at `node` (if any),
+/// then descend with every usable letter. `word` accumulates the walked
+/// letters with a flag telling whether each one was played as a joker.
 fn find_from(
     node: &TrieNode,
     counts: &mut [usize; 26],
@@ -310,8 +307,7 @@ fn find_from(
     }
 }
 
-/// Letter counts of a rack: `counts[i]` holds how many times the letter
-/// `A + i` is available. Non-letters are ignored.
+/// Letter counts of a rack: `counts[i]` = how many times `A + i` is available.
 pub(crate) fn rack_counts(letters: &[char]) -> [usize; 26] {
     let mut counts = [0usize; 26];
     for &c in letters {
@@ -322,9 +318,7 @@ pub(crate) fn rack_counts(letters: &[char]) -> [usize; 26] {
     counts
 }
 
-/// Depth-first search building every radical: descend with every letter
-/// still available in the rack — or with a joker when the rack has none
-/// left — recording every node reached (each one is a radical).
+/// Depth-first walk recording every node reached: each one is a radical.
 fn radicals_from(
     node: &TrieNode,
     counts: &mut [usize; 26],
@@ -347,19 +341,23 @@ fn radicals_from(
         }
         radical.push(c);
         out.push(radical.iter().collect());
-        radicals_from(child, counts, if as_joker { jokers - 1 } else { jokers }, radical, out);
+        radicals_from(
+            child,
+            counts,
+            if as_joker { jokers - 1 } else { jokers },
+            radical,
+            out,
+        );
         radical.pop();
-        if as_joker {
-            // nothing to restore: the joker was never taken from the rack
-        } else {
+        if !as_joker {
             counts[li] += 1;
         }
     }
 }
 
-/// Depth-first search matching `radical[i..]`: fixed letters and wildcard
-/// tiles consume the corresponding trie level, `'+'` cells are filled from
-/// the rack (or with a joker), and the radical must end on a full word.
+/// Depth-first match of `radical[i..]`: fixed letters and wildcard tiles
+/// consume the corresponding trie level, `'+'` cells are filled from the
+/// rack (or with a joker), and the radical must end on a full word.
 fn match_from(
     node: &TrieNode,
     radical: &[char],
@@ -435,32 +433,12 @@ fn match_from(
     }
 }
 
-/// `len_start[l]` = first index in `by_len` of a word of length `l` (or of the
-/// next present length when no word has exactly length `l`).
-fn build_len_start(by_len: &[String]) -> Vec<usize> {
-    let max_len = by_len.iter().map(|w| w.len()).max().unwrap_or(0);
-    let mut len_start = vec![usize::MAX; max_len + 2];
-    for (i, w) in by_len.iter().enumerate() {
-        if len_start[w.len()] == usize::MAX {
-            len_start[w.len()] = i;
-        }
-    }
-    len_start[max_len + 1] = by_len.len();
-    for l in (0..=max_len).rev() {
-        if len_start[l] == usize::MAX {
-            len_start[l] = len_start[l + 1];
-        }
-    }
-    len_start
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
 
     fn spec_index() -> WordIndex {
-        // the dictionary of 2D_SOLVER.md
         WordIndex::new(vec![
             "ABAC".to_string(),
             "BAC".to_string(),
@@ -475,7 +453,10 @@ mod tests {
 
     #[test]
     fn test_validate_word() {
-        assert_eq!(validate_word("hello", 0).unwrap(), Some("HELLO".to_string()));
+        assert_eq!(
+            validate_word("hello", 0).unwrap(),
+            Some("HELLO".to_string())
+        );
         assert_eq!(validate_word("  ", 0).unwrap(), None);
         assert!(validate_word("hello123", 0).is_err());
     }
@@ -493,7 +474,6 @@ mod tests {
     #[test]
     fn test_has_prefix() {
         let idx = spec_index();
-        // non-null nested maps only mean the prefix exists
         assert!(idx.has_prefix("")); // the root always exists
         assert!(idx.has_prefix("AB")); // AB, ABAC, ABC
         assert!(idx.has_prefix("ABA")); // ABAC
@@ -507,12 +487,11 @@ mod tests {
     #[test]
     fn test_is_word() {
         let idx = spec_index();
-        // a word exists when its walk ends on an end-of-sequence entry:
-        // full_map['A']['B']['#'] exists, so AB is a word...
+        // a word exists when its walk ends on an end-of-sequence entry
         for w in ["ABAC", "BAC", "BADE", "BEC", "CAB", "ABC", "AA", "AB"] {
             assert!(idx.is_word(w), "{w} should be a word");
         }
-        // ...but full_map['A']['B']['A'] is non-null while ABA is not a word
+        // ...but a non-null walk is not enough: ABA is not a word
         assert!(!idx.is_word("ABA"));
         assert!(!idx.is_word("AC"));
         assert!(!idx.is_word("BC"));
@@ -528,13 +507,12 @@ mod tests {
         assert!(idx.has_prefix_matching(&['A', 'B', 'A']));
         assert!(!idx.has_prefix_matching(&['A', 'B', 'B']));
         assert!(!idx.has_prefix_matching(&['D']));
-        // '*' matches any letter: AB? has ABAC and ABC, ?AC has ABC
+        // '*' matches any letter
         assert!(idx.has_prefix_matching(&['A', 'B', '*']));
         assert!(idx.has_prefix_matching(&['*', 'A', 'C']));
         assert!(idx.has_prefix_matching(&['*']));
         assert!(!idx.has_prefix_matching(&['*', 'B', 'B']));
         assert!(!idx.has_prefix_matching(&['A', '*', 'X']));
-        // the empty pattern is a prefix of everything
         assert!(idx.has_prefix_matching(&[]));
     }
 
@@ -543,7 +521,7 @@ mod tests {
         let idx = spec_index();
         assert!(idx.matches_pattern(&['A', 'B', 'A', 'C']));
         assert!(!idx.matches_pattern(&['A', 'B', 'A']));
-        // '*' matches any letter (board wildcard tiles)
+        // '*' matches any letter
         assert!(idx.matches_pattern(&['A', '*', 'A', 'C']));
         assert!(idx.matches_pattern(&['*', 'A', 'C']));
         assert!(!idx.matches_pattern(&['*', 'B', 'B']));
@@ -556,7 +534,7 @@ mod tests {
         let found = idx.find_words(&['A', 'B', 'C'], 0);
         let words: HashSet<&str> = found.iter().map(|(w, _)| w.as_str()).collect();
         assert_eq!(words, HashSet::from(["ABC", "BAC", "CAB", "AB"]));
-        // ABAC needs two A's and the rack only has one; AA needs two
+        // ABAC needs two A's and AA needs two; the rack only has one A
         assert!(!words.contains("ABAC"));
         assert!(!words.contains("AA"));
         assert!(found.iter().all(|(_, j)| j.is_empty()));
@@ -566,10 +544,11 @@ mod tests {
     fn test_find_words_jokers_fill_the_missing_letters() {
         let idx = spec_index();
         let found = idx.find_words(&['A', 'B', 'C'], 1);
-        let by_word: HashMap<&str, &[usize]> =
-            found.iter().map(|(w, j)| (w.as_str(), j.as_slice())).collect();
-        // one joker completes ABAC (second A), BEC (E) and AA (second A);
-        // all the rack-only words are still found, without jokers
+        let by_word: HashMap<&str, &[usize]> = found
+            .iter()
+            .map(|(w, j)| (w.as_str(), j.as_slice()))
+            .collect();
+        // one joker completes ABAC (second A), BEC (E) and AA (second A)
         assert_eq!(by_word["ABAC"], &[2]);
         assert_eq!(by_word["BEC"], &[1]);
         assert_eq!(by_word["AA"], &[1]);
@@ -604,14 +583,19 @@ mod tests {
         let idx = spec_index();
         // with one A and one B, the only radicals are A, B, AB and BA
         let radicals: HashSet<String> = idx.find_radicals(&['A', 'B'], 0).into_iter().collect();
-        assert_eq!(radicals, HashSet::from(["A", "B", "AB", "BA"].map(String::from)));
+        assert_eq!(
+            radicals,
+            HashSet::from(["A", "B", "AB", "BA"].map(String::from))
+        );
         // a joker adds the radicals needing exactly one missing letter
-        let with_joker: HashSet<String> =
-            idx.find_radicals(&['A', 'B'], 1).into_iter().collect();
+        let with_joker: HashSet<String> = idx.find_radicals(&['A', 'B'], 1).into_iter().collect();
         for r in ["AA", "ABA", "BE", "CAB"] {
-            assert!(with_joker.contains(r), "{r} should be a radical with one joker");
+            assert!(
+                with_joker.contains(r),
+                "{r} should be a radical with one joker"
+            );
         }
-        // ABAC (A and C missing) and BEC (E and C missing) need two jokers
+        // ABAC and BEC need two jokers
         assert!(!with_joker.contains("ABAC"));
         assert!(!with_joker.contains("BEC"));
     }
@@ -634,7 +618,9 @@ mod tests {
         let found = idx.find_words_matching(&['A', '*', 'C'], &[], 0);
         assert_eq!(found, vec![("ABC".to_string(), vec![])]);
         // fixed letters must match: no word fits 'AB+A'
-        assert!(idx.find_words_matching(&['A', 'B', '+', 'A'], &['A'], 0).is_empty());
+        assert!(
+            idx.find_words_matching(&['A', 'B', '+', 'A'], &['A'], 0)
+                .is_empty()
+        );
     }
-
 }

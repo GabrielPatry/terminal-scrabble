@@ -1,4 +1,4 @@
-"""Tests for terminal-scrabble, based on test_dictionnary.txt.
+"""Tests for terminal-scrabble, based on test_dictionary.txt.
 
 Loaded dictionary (deduplicated, uppercased): ABAC, BAC, BADE, BEC, CAB,
 ABC, AA, AB.
@@ -11,7 +11,7 @@ import pytest
 from terminal_scrabble._rust import ScoredWord, SolverDictionary
 from terminal_scrabble.cli import format_joker_info
 
-DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionnary.txt")
+DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionary.txt")
 
 EXPECTED_WORDS = {"ABAC", "BAC", "BADE", "BEC", "CAB", "ABC", "AA", "AB"}
 

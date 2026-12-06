@@ -1,34 +1,20 @@
 //! 2D scrabble solver, implementing the move generator of Appel &
-//! Jacobson, "The world's fastest Scrabble program" (CACM 31(5), 1988).
-//!
-//! 1. **cross-checks**: for every empty square, the set of letters that
-//!    form a legal word in the perpendicular direction (any letter when
-//!    the square has no perpendicular neighbour) — stored as bitmasks;
-//! 2. **anchors**: the empty squares adjacent to a tile; every legal move
-//!    covers at least one of them (the first move of the game covers the
-//!    center square instead);
-//! 3. **left parts**: for each anchor, the tiles immediately to its left
-//!    — the contiguous run already on the board, or every rack prefix
-//!    fitting on the non-anchor squares left of it (at most `limit`);
-//! 4. **extend right**: from each left part, a pruned walk of the
-//!    dictionary trie through the anchor — board tiles are consumed, rack
-//!    tiles are placed within their cross-check set — recording every
-//!    whole word. Each move is generated exactly once, at its anchor;
-//! 5. plays are scored (main word + cross words) and sorted by score.
+//! Jacobson, "The world's fastest Scrabble program" (CACM 31(5), 1988):
+//! cross-checks per empty square, anchors as the empty squares adjacent to
+//! a tile, left parts from the rack or the board run, then a pruned walk
+//! of the dictionary trie extending rightwards through each anchor.
 //!
 //! Jokers behave as the blanks of the paper: any letter may be drawn from
 //! them, scoring 0. Board wildcard tiles (`'*'`) match any letter and
 //! score 0.
 
-use std::collections::HashSet;
-
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-use crate::dictionary::{load_and_validate_dictionary, rack_counts, TrieNode, WordIndex};
-use crate::get_letter_value;
-use crate::grid2d::{adjacent_positions, Grid2D, EMPTY, WILDCARD};
 use crate::ScoredWord;
+use crate::dictionary::{TrieNode, WordIndex, load_and_validate_dictionary, rack_counts};
+use crate::get_letter_value;
+use crate::grid2d::{EMPTY, Grid2D, WILDCARD, adjacent_positions};
 
 /// A possible play: a dictionary word placed on the board, with its score.
 #[pyclass]
@@ -90,18 +76,16 @@ impl Play {
     }
 }
 
-/// The two text grids of the one-letter investigation of `2D_SOLVER.md`:
-/// `horizontal` holds the letters placeable along the rows (constraining
-/// vertical words), `vertical` the letters placeable along the columns
-/// (constraining horizontal words).
+/// The two anchor grids of the one-letter investigation: `horizontal`
+/// holds the letters placeable along the rows (constraining vertical
+/// words), `vertical` the letters placeable along the columns (constraining
+/// horizontal words).
 pub struct AnchorGrids {
     pub horizontal: Vec<Vec<String>>,
     pub vertical: Vec<Vec<String>>,
 }
 
-/// Parse and validate a rack: letters only (uppercased, sorted). Duplicates
-/// are kept: two identical letters can be used in the same word. Jokers are a
-/// separate parameter, so `'*'` in the rack is rejected.
+/// Parse and validate a rack: letters only (uppercased, sorted).
 fn parse_rack(rack: &str) -> Result<Vec<char>, String> {
     let mut letters = Vec::new();
     for c in rack.chars() {
@@ -136,8 +120,8 @@ fn parse_radical(radical: &str) -> Result<Vec<char>, String> {
         .collect()
 }
 
-/// Candidate letters for the one-letter investigation: the (deduplicated)
-/// rack letters, or every letter when the player holds at least one joker.
+/// Candidate letters for the one-letter investigation: the rack letters, or
+/// every letter when the player holds at least one joker.
 fn candidate_letters(rack: &[char], jokers: usize) -> Vec<char> {
     if jokers > 0 {
         return (0..26).map(|i| (b'A' + i) as char).collect();
@@ -147,7 +131,7 @@ fn candidate_letters(rack: &[char], jokers: usize) -> Vec<char> {
     candidates
 }
 
-/// The contiguous segment of `line` through position `p` with `c` placed at `p`.
+/// The contiguous segment of `line` through position `p` with `c` at `p`.
 fn segment_at(line: &[char], p: usize, c: char) -> Vec<char> {
     let mut seg = Vec::new();
     let mut i = p;
@@ -164,23 +148,21 @@ fn segment_at(line: &[char], p: usize, c: char) -> Vec<char> {
     seg
 }
 
-/// Bitmask with all 26 letters set: the cross-check set of an empty square
-/// with no perpendicular neighbour, where any letter is placeable.
+/// Bitmask with all 26 letters set: the cross-check of an empty square with
+/// no perpendicular neighbour, where any letter is placeable.
 const ANY_LETTER: u32 = 0x3FF_FFFF;
 
 /// The cross-check sets, one bitmask per square and per word direction:
 /// `for_horizontal[r * n + c]` holds the letters a tile placed at `(r, c)`
-/// may take within a *horizontal* word — the letters forming a dictionary
-/// word in the column through the square; `for_vertical` is the symmetric
+/// may take within a *horizontal* word; `for_vertical` is the symmetric
 /// row check for vertical words.
 pub struct CrossChecks {
     pub for_horizontal: Vec<u32>,
     pub for_vertical: Vec<u32>,
 }
 
-/// The cross-checks of every empty square of the board (paper §3.1.1),
-/// intersected with the candidate letters (the rack, or all letters with
-/// a joker): a letter that cannot be placed is not worth a bit.
+/// The cross-checks of every empty square of the board, intersected with
+/// the candidate letters (the rack, or all letters with a joker).
 pub fn compute_cross_checks(
     grid: &Grid2D,
     rack: &[char],
@@ -232,10 +214,9 @@ fn mask_letters(mask: u32) -> String {
 }
 
 impl CrossChecks {
-    /// The one-letter investigation as the two text grids of
-    /// `2D_SOLVER.md`: for each empty cell adjacent along the checked
-    /// line, the placeable letters, `""` elsewhere. On an empty board the
-    /// two grids only mark the center cell, where the first word passes.
+    /// The one-letter investigation as two grids: for each empty cell
+    /// adjacent along the checked line, the placeable letters, `""`
+    /// elsewhere. On an empty board only the center cell is marked.
     pub fn anchor_grids(&self, grid: &Grid2D, rack: &[char], jokers: usize) -> AnchorGrids {
         let n = grid.size;
         if !grid.has_letters() {
@@ -289,9 +270,8 @@ fn adjacent_along(grid: &Grid2D, r: usize, c: usize, column_check: bool) -> bool
     }
 }
 
-/// Render one anchor grid in the style of `2D_SOLVER.md`: tiles as letters,
-/// placeable cells as their letters (or `(L|T)`), `!` for cells adjacent in
-/// the grid's direction where nothing is placeable, `+` elsewhere.
+/// Render one anchor grid: tiles as letters, placeable cells as `(L|T)`,
+/// `!` for adjacent cells where nothing is placeable, `+` elsewhere.
 fn render_anchor_grid(grid: &Grid2D, letters: &[Vec<String>], column_check: bool) -> String {
     let n = grid.size;
     let mut out = String::new();
@@ -325,8 +305,7 @@ fn render_anchor_grid(grid: &Grid2D, letters: &[Vec<String>], column_check: bool
     out
 }
 
-/// Render the two anchor grids of the one-letter investigation, with the
-/// headers used in `2D_SOLVER.md`.
+/// Render the two anchor grids of the one-letter investigation.
 pub fn render_anchor_grids(grid: &Grid2D, anchors: &AnchorGrids) -> String {
     format!(
         "horizontal anchors (to form vertical words)\n{}\n\nvertical anchors (to form horizontal words)\n{}",
@@ -336,12 +315,10 @@ pub fn render_anchor_grids(grid: &Grid2D, anchors: &AnchorGrids) -> String {
 }
 
 /// One line of the board — a row for across words, a column for down
-/// words — searched around one anchor at a time, as in the paper: left
-/// parts are placed first, then extended rightwards through the anchor.
+/// words — searched around one anchor at a time.
 struct LineSearch<'a> {
     grid: &'a Grid2D,
     index: &'a WordIndex,
-    /// The line being searched.
     line: &'a [char],
     /// Row number for across words, column number for down words.
     line_idx: usize,
@@ -352,25 +329,20 @@ struct LineSearch<'a> {
     /// Rack letter counts and remaining jokers.
     rack: [usize; 26],
     jokers: usize,
-    /// Search state: the word built so far, which of its letters were
-    /// played as jokers, the tiles it placed (line position, letter) and
-    /// the line position of its first letter.
     word: Vec<char>,
     joker_flags: Vec<bool>,
     placed: Vec<(usize, char)>,
     start: usize,
-    /// The plays found by the search.
     plays: Vec<Play>,
 }
 
 impl<'a> LineSearch<'a> {
-    /// Generate every move anchored at `anchor` (paper §3.3). When the
-    /// square left of the anchor is occupied, the left part is the
-    /// contiguous run of tiles already on the board (§3.4.1); otherwise
-    /// it is placed from the rack on the non-anchor squares left of it.
+    /// Generate every move anchored at `anchor`: when the square left of the
+    /// anchor is occupied, the left part is the contiguous run already on
+    /// the board; otherwise it is placed from the rack on the non-anchor
+    /// squares left of it.
     fn anchor_moves(&mut self, anchor: usize, is_anchor: &[bool]) {
         if anchor > 0 && self.line[anchor - 1] != EMPTY {
-            // the run is consumed left-to-right, from its leftmost tile
             let mut run_start = anchor - 1;
             while run_start > 0 && self.line[run_start - 1] != EMPTY {
                 run_start -= 1;
@@ -382,8 +354,6 @@ impl<'a> LineSearch<'a> {
                 .rev()
                 .take_while(|&i| self.line[i] == EMPTY && !is_anchor[i])
                 .count();
-            // a left part of length k occupies the k squares just left of
-            // the anchor, and the word starts at its leftmost square
             for k in 0..=limit {
                 self.start = anchor - k;
                 self.left_parts(anchor, anchor - k, self.index.trie().root());
@@ -391,15 +361,17 @@ impl<'a> LineSearch<'a> {
         }
     }
 
-    /// Consume the tile at `pos`, walking the run left-to-right; once the
-    /// square before the anchor is consumed, extend rightwards from it.
+    /// Consume the board run left-to-right; once the square before the
+    /// anchor is consumed, extend rightwards from it.
     fn board_run(&mut self, anchor: usize, pos: usize, node: &'a TrieNode) {
         let options: Vec<char> = match self.line[pos] {
             WILDCARD => (0..26).map(|li| (b'A' + li as u8) as char).collect(),
             fixed => vec![fixed],
         };
         for letter in options {
-            let Some(child) = node.child(letter) else { continue };
+            let Some(child) = node.child(letter) else {
+                continue;
+            };
             self.word.push(letter);
             self.joker_flags.push(false);
             if pos + 1 == anchor {
@@ -412,10 +384,8 @@ impl<'a> LineSearch<'a> {
         }
     }
 
-    /// Place a left part from the rack on the squares `pos..anchor`
-    /// (paper §3.3.1), choosing its letters in board order so that the
-    /// trie walk spells the left part as it reads on the board; once the
-    /// square next to the anchor is filled, extend rightwards.
+    /// Place a left part from the rack on the squares `pos..anchor`;
+    /// once the square next to the anchor is filled, extend rightwards.
     fn left_parts(&mut self, anchor: usize, pos: usize, node: &'a TrieNode) {
         if pos == anchor {
             self.extend_right(anchor, node, false);
@@ -423,7 +393,9 @@ impl<'a> LineSearch<'a> {
         }
         for li in 0..26 {
             let letter = (b'A' + li as u8) as char;
-            let Some(child) = node.child(letter) else { continue };
+            let Some(child) = node.child(letter) else {
+                continue;
+            };
             let as_joker = self.rack[li] == 0;
             if as_joker {
                 if self.jokers == 0 {
@@ -448,10 +420,10 @@ impl<'a> LineSearch<'a> {
         }
     }
 
-    /// Extend the word rightwards from square `i` (paper §3.3.2). A vacant
-    /// square ends the word: the move is recorded when the squares before
-    /// it already placed a tile; rack tiles are then tried on it, within
-    /// its cross-check set. An occupied square is consumed as is.
+    /// Extend the word rightwards from square `i`. A vacant square ends
+    /// the word: the move is recorded when tiles were already placed;
+    /// rack tiles are then tried on it, within its cross-check set. An
+    /// occupied square is consumed as is.
     fn extend_right(&mut self, i: usize, node: &'a TrieNode, placed: bool) {
         if i == self.line.len() || self.line[i] == EMPTY {
             if placed && node.is_word() {
@@ -463,7 +435,6 @@ impl<'a> LineSearch<'a> {
             return;
         }
         match self.line[i] {
-            // wildcard tile: any letter fits, no tile is placed
             WILDCARD => {
                 for li in 0..26 {
                     let letter = (b'A' + li as u8) as char;
@@ -496,7 +467,9 @@ impl<'a> LineSearch<'a> {
                 continue;
             }
             let letter = (b'A' + li as u8) as char;
-            let Some(child) = node.child(letter) else { continue };
+            let Some(child) = node.child(letter) else {
+                continue;
+            };
             let as_joker = self.rack[li] == 0;
             if as_joker {
                 if self.jokers == 0 {
@@ -577,17 +550,25 @@ impl<'a> LineSearch<'a> {
     }
 }
 
-/// The anchors of a line (paper §3.1.2): its empty squares adjacent —
-/// vertically or horizontally — to a tile. On an empty board the first
-/// word must cover the center square: only the center line has an anchor.
+/// The anchors of a line: its empty squares adjacent to a tile. On an
+/// empty board the first word must cover the center square: only the
+/// center line has an anchor.
 fn line_anchors(grid: &Grid2D, horizontal: bool, line_idx: usize) -> Vec<usize> {
     let n = grid.size;
     if !grid.has_letters() {
-        return if line_idx == n / 2 { vec![n / 2] } else { Vec::new() };
+        return if line_idx == n / 2 {
+            vec![n / 2]
+        } else {
+            Vec::new()
+        };
     }
     (0..n)
         .filter(|&i| {
-            let (r, c) = if horizontal { (line_idx, i) } else { (i, line_idx) };
+            let (r, c) = if horizontal {
+                (line_idx, i)
+            } else {
+                (i, line_idx)
+            };
             grid.is_empty(r, c) && has_tile_neighbour(grid, r, c)
         })
         .collect()
@@ -605,9 +586,7 @@ fn has_tile_neighbour(grid: &Grid2D, r: usize, c: usize) -> bool {
 }
 
 /// All legal moves on the board with their scores, sorted by score
-/// (descending) then by word: the cross-checks and anchors are computed
-/// once, then every anchor generates its moves by a pruned walk of the
-/// dictionary trie — the dictionary is never scanned word by word.
+/// (descending) then by word.
 pub fn solve_board(grid: &Grid2D, rack: &[char], jokers: usize, index: &WordIndex) -> Vec<Play> {
     let checks = compute_cross_checks(grid, rack, jokers, index);
     let n = grid.size;
@@ -689,10 +668,6 @@ fn cross_run(
 
 /// Score a play: the main word plus every perpendicular cross word formed
 /// through a newly placed tile. Jokers and board wildcards score 0.
-///
-/// No board copy is needed: a cross word only runs over tiles that were
-/// already on the board (the other tiles of the play sit along the word,
-/// not across it), so the original grid is read directly.
 fn score_play(
     grid: &Grid2D,
     horizontal: bool,
@@ -701,8 +676,8 @@ fn score_play(
     word: &[char],
     joker_positions: &[usize],
 ) -> u32 {
-    /// Value of the word cell `k`: the tile already on the board when there
-    /// is one (wildcards score 0), else the placed letter (0 as a joker).
+    // Value of the word cell `k`: the tile already on the board when there
+    // is one (wildcards score 0), else the placed letter (0 as a joker).
     let cell_value = |k: usize| -> u32 {
         let (r, c) = if horizontal {
             (line_idx, start + k)
@@ -722,7 +697,6 @@ fn score_play(
         }
     };
     let mut total = (0..word.len()).map(cell_value).sum();
-    // cross words through the newly placed tiles
     let (dr, dc) = if horizontal {
         (1isize, 0isize)
     } else {
@@ -772,7 +746,7 @@ pub struct SolverDictionary {
 
 #[pymethods]
 impl SolverDictionary {
-    /// Load a dictionary file and build the trie lookup structure.
+    /// Load a dictionary file and build the trie.
     #[new]
     pub fn new(dict_path: String) -> PyResult<Self> {
         let words = load_and_validate_dictionary(&dict_path)
@@ -789,8 +763,7 @@ impl SolverDictionary {
     }
 
     /// All the words that can be built from `letters` (A-Z, plus `'*'`
-    /// jokers), best score first — the rack-only search, walking the
-    /// trie with the available letters.
+    /// jokers), best score first.
     pub fn find_words(&self, letters: String) -> Vec<ScoredWord> {
         let mut rack = Vec::new();
         let mut jokers = 0;
@@ -814,9 +787,9 @@ impl SolverDictionary {
         results
     }
 
-    /// All the radicals that can be built from `letters` (A-Z) with at most
-    /// `jokers` wildcards: every sequence the player can assemble that at
-    /// least one dictionary word starts with.
+    /// All the radicals that can be built from `letters` (A-Z) with at
+    /// most `jokers` wildcards: every sequence the player can assemble
+    /// that at least one dictionary word starts with.
     pub fn find_radicals(&self, letters: String, jokers: usize) -> PyResult<Vec<String>> {
         let rack = parse_rack(&letters).map_err(|e| PyErr::new::<PyValueError, _>(e))?;
         Ok(self.index.find_radicals(&rack, jokers))
@@ -847,19 +820,18 @@ impl SolverDictionary {
         Ok(results)
     }
 
-    /// Does the dictionary contain `word`? (one walk of the trie)
+    /// Does the dictionary contain `word`?
     pub fn is_word(&self, word: String) -> bool {
         self.index.is_word(&word.to_uppercase())
     }
 
-    /// Does at least one dictionary word start with `prefix`? (one walk of
-    /// the trie)
+    /// Does at least one dictionary word start with `prefix`?
     pub fn has_prefix(&self, prefix: String) -> bool {
         self.index.has_prefix(&prefix.to_uppercase())
     }
 
     /// Does at least one dictionary word start with `pattern`, where `'*'`
-    /// matches any letter (for the wildcard tiles of the board)?
+    /// matches any letter?
     pub fn has_prefix_matching(&self, pattern: String) -> bool {
         self.index
             .has_prefix_matching(&pattern.to_uppercase().chars().collect::<Vec<_>>())
@@ -875,15 +847,14 @@ impl SolverDictionary {
     /// Split a grid string (lines joined by `separator`) into its rows.
     #[staticmethod]
     pub fn parse_grid(grid: String, separator: char) -> PyResult<Vec<String>> {
-        let g = Grid2D::parse(&grid, separator)
-            .map_err(|e| PyErr::new::<PyValueError, _>(e))?;
+        let g = Grid2D::parse(&grid, separator).map_err(|e| PyErr::new::<PyValueError, _>(e))?;
         Ok(g.to_rows())
     }
 
-    /// One-letter placing investigation: the two anchor grids of
-    /// `2D_SOLVER.md`, as `(horizontal, vertical)` — the letters placeable
-    /// in each cell according to the row check (constraining vertical words)
-    /// and according to the column check (constraining horizontal words).
+    /// One-letter investigation: the two anchor grids as
+    /// `(horizontal, vertical)` — the letters placeable in each cell
+    /// according to the row check (constraining vertical words) and
+    /// according to the column check (constraining horizontal words).
     pub fn one_letter_placements(
         &self,
         grid: String,
@@ -897,8 +868,7 @@ impl SolverDictionary {
         Ok((anchors.horizontal, anchors.vertical))
     }
 
-    /// The one-letter investigation rendered as the two text grids of
-    /// `2D_SOLVER.md`.
+    /// The one-letter investigation rendered as two text grids.
     pub fn render_placements(
         &self,
         grid: String,
@@ -939,6 +909,7 @@ fn parse_grid_and_rack(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     const EXAMPLE: &str = "+++I+|+HAL+|+AH++|+++++|+++++";
 
@@ -961,7 +932,6 @@ mod tests {
     }
 
     fn spec_index() -> WordIndex {
-        // the dictionary of 2D_SOLVER.md
         WordIndex::new(vec![
             "ABAC".to_string(),
             "BAC".to_string(),
@@ -979,7 +949,6 @@ mod tests {
     }
 
     fn spec_grid() -> Grid2D {
-        // the 5x5 example of 2D_SOLVER.md
         Grid2D::parse("+++A+|+ABAC|+AA++|++C++|+++++", '|').unwrap()
     }
 
@@ -987,19 +956,13 @@ mod tests {
         parse_rack(s).unwrap()
     }
 
-    fn anchor_grids(
-        grid: &Grid2D,
-        rack: &[char],
-        jokers: usize,
-        index: &WordIndex,
-    ) -> AnchorGrids {
+    fn anchor_grids(grid: &Grid2D, rack: &[char], jokers: usize, index: &WordIndex) -> AnchorGrids {
         compute_cross_checks(grid, rack, jokers, index).anchor_grids(grid, rack, jokers)
     }
 
     #[test]
     fn test_parse_rack() {
         assert_eq!(rack("olt"), vec!['L', 'O', 'T']);
-        // duplicates are kept: two A's can be used in the same word
         assert_eq!(rack("aab"), vec!['A', 'A', 'B']);
         assert!(parse_rack("AB*").is_err());
         assert!(parse_rack("A1").is_err());
@@ -1056,7 +1019,7 @@ mod tests {
         let idx = spec_index();
         let g = spec_grid();
         let a = anchor_grids(&g, &rack("ABCDE"), 0, &idx);
-        // horizontal anchors (row check), as in 2D_SOLVER.md:
+        // horizontal anchors (row check):
         // + +  (A) A (A|B)
         // ! A   B  A C
         // ! A   A  ! +
@@ -1072,7 +1035,7 @@ mod tests {
         // cells not adjacent in their row are not horizontal anchors
         assert_eq!(a.horizontal[0][0], "");
         assert_eq!(a.horizontal[2][4], "");
-        // vertical anchors (column check), as in 2D_SOLVER.md:
+        // vertical anchors (column check):
         // + !  (A) A !
         // + A   B  A C
         // + A   A  ! !
@@ -1092,8 +1055,8 @@ mod tests {
 
     #[test]
     fn test_anchor_grids_direction_split() {
-        // the split matters: L below the HA column is a valid *vertical*
-        // anchor (HAL/HAT exist) but not a horizontal one (row 3 is empty)
+        // L below the HA column is a valid *vertical* anchor (HAL/HAT
+        // exist) but not a horizontal one (row 3 is empty)
         let idx = test_index();
         let g = example_grid();
         let a = anchor_grids(&g, &rack("LTO"), 0, &idx);
@@ -1103,8 +1066,7 @@ mod tests {
         // anchor (ILL exists) but not a vertical one (AHL is not a word)
         assert_eq!(a.horizontal[2][3], "");
         assert_eq!(a.vertical[2][3], "L");
-        // top right: L after the I (IL exists; IT is not a dictionary word,
-        // so the exact-word check of the spec rejects T)
+        // top right: L after the I (IL exists; IT is not a word)
         assert_eq!(a.horizontal[0][4], "L");
         // one step behind: O extends HAL into HALO
         assert_eq!(a.horizontal[1][4], "O");
@@ -1116,12 +1078,13 @@ mod tests {
         let g = example_grid();
         // without jokers and with an empty rack, nothing is placeable
         let a0 = anchor_grids(&g, &rack(""), 0, &idx);
-        assert!(a0
-            .horizontal
-            .iter()
-            .flatten()
-            .chain(a0.vertical.iter().flatten())
-            .all(|s| s.is_empty()));
+        assert!(
+            a0.horizontal
+                .iter()
+                .flatten()
+                .chain(a0.vertical.iter().flatten())
+                .all(|s| s.is_empty())
+        );
         // with a joker, any letter fitting the segment works, even with an
         // empty rack: HALO exists, so O is placeable at (1, 4)
         let a1 = anchor_grids(&g, &rack(""), 1, &idx);
@@ -1186,7 +1149,6 @@ mod tests {
         assert_eq!(il_bottom.score, 8);
         assert_eq!(il_bottom.placed, vec![(3, 0, 'I'), (3, 1, 'L')]);
         // LIT is not playable on the top line: LAH does not exist there
-        // (consistency check between lines and columns)
         assert!(!plays.iter().any(|p| p.word == "LIT" && p.row == 0));
         // sorted by score descending
         let scores: Vec<u32> = plays.iter().map(|p| p.score).collect();
@@ -1197,12 +1159,10 @@ mod tests {
 
     #[test]
     fn test_solve_board_spec_example() {
-        // the full resolution of the 2D_SOLVER.md example: placing an 'A'
-        // at (0, 2) forms AA horizontally and ABAC vertically (both plays
-        // score AA + ABAC = 10), and the anchor at (3, 3) — adjacent to
-        // the C of the fourth line — completes CAB twice. The previous
-        // line-scan approach missed both CAB plays: they connect through
-        // an incorporated tile, not through a one-letter anchor.
+        // placing an 'A' at (0, 2) forms AA horizontally and ABAC
+        // vertically (both plays score AA + ABAC = 10), and the anchor at
+        // (3, 3) — adjacent to the C of the fourth line — completes CAB
+        // twice.
         let idx = spec_index();
         let g = spec_grid();
         let plays = solve_board(&g, &rack("ABCDE"), 0, &idx);
@@ -1267,14 +1227,16 @@ mod tests {
     #[test]
     fn test_solve_board_lo_with_jokers() {
         // TOTO down the right column is NOT playable: the T at (0, 4) would
-        // form the cross word IT, which is not a dictionary word. LO is: the
-        // L at (0, 4) forms IL, the O at (1, 4) extends HAL into HALO.
+        // form the cross word IT, which is not a word. LO is: the L at
+        // (0, 4) forms IL, the O at (1, 4) extends HAL into HALO.
         let idx = test_index();
         let g = example_grid();
         let plays = solve_board(&g, &rack("LO"), 0, &idx);
-        assert!(!plays
-            .iter()
-            .any(|p| p.word == "TOTO" && !p.horizontal && p.col == 4));
+        assert!(
+            !plays
+                .iter()
+                .any(|p| p.word == "TOTO" && !p.horizontal && p.col == 4)
+        );
         let lo = plays
             .iter()
             .find(|p| p.word == "LO" && !p.horizontal && p.row == 0 && p.col == 4)
@@ -1297,8 +1259,7 @@ mod tests {
     #[test]
     fn test_solve_board_board_run_left_of_anchor() {
         // the anchor (1, 4) has the HAL run to its left: HALO is completed
-        // by the single O placed at the anchor, the run being consumed as
-        // is — and no play may stop between H, A, L and the new tile
+        // by the single O placed at the anchor
         let idx = test_index();
         let g = example_grid();
         let plays = solve_board(&g, &rack("ILTO"), 0, &idx);
@@ -1344,7 +1305,6 @@ mod tests {
 
     #[test]
     fn test_word_score() {
-        // joker positions score 0
         assert_eq!(word_score("ABAC", &[]), 8);
         assert_eq!(word_score("ABAC", &[2]), 7);
         assert_eq!(word_score("AA", &[1]), 1);
@@ -1355,7 +1315,6 @@ mod tests {
         // row 0 is "A*+": a word placed over it has the wildcard in the middle
         let g = Grid2D::parse("A*+|+++|+++", '|').unwrap();
         let word: Vec<char> = "AIL".chars().collect();
-        // A = 1, wildcard = 0, L = 1
         assert_eq!(score_play(&g, true, 0, 0, &word, &[]), 2);
         // with the L played as a joker, only A scores
         assert_eq!(score_play(&g, true, 0, 0, &word, &[2]), 1);
@@ -1421,7 +1380,11 @@ mod bruteforce {
             for horizontal in [true, false] {
                 for r in 0..n {
                     for c in 0..n {
-                        let end = if horizontal { c + letters.len() } else { r + letters.len() };
+                        let end = if horizontal {
+                            c + letters.len()
+                        } else {
+                            r + letters.len()
+                        };
                         if end > n {
                             continue;
                         }
@@ -1448,9 +1411,7 @@ mod bruteforce {
         index: &WordIndex,
     ) -> bool {
         let n = grid.size;
-        let at = |k: usize| -> (usize, usize) {
-            if horizontal { (r, c + k) } else { (r + k, c) }
-        };
+        let at = |k: usize| -> (usize, usize) { if horizontal { (r, c + k) } else { (r + k, c) } };
         // the word must be the maximal contiguous run through its cells
         let (br, bc) = at(0);
         let (er, ec) = at(letters.len() - 1);
@@ -1459,7 +1420,11 @@ mod bruteforce {
         } else {
             (br.wrapping_sub(1), bc)
         };
-        let after = if horizontal { (er, ec + 1) } else { (er + 1, ec) };
+        let after = if horizontal {
+            (er, ec + 1)
+        } else {
+            (er + 1, ec)
+        };
         let inside = |rr: usize, cc: usize| rr < n && cc < n;
         if before.0 < n && before.1 < n && grid.get(before.0, before.1) != EMPTY {
             return false;
@@ -1523,11 +1488,14 @@ mod bruteforce {
             if grid.get(rr, cc) != EMPTY {
                 continue;
             }
-            let line = if horizontal { grid.col(cc) } else { grid.row(rr) };
+            let line = if horizontal {
+                grid.col(cc)
+            } else {
+                grid.row(rr)
+            };
             let p = if horizontal { rr } else { cc };
             let segment = segment_at(&line, p, letters[k]);
-            // a lone tile forms no cross word: only longer segments
-            // must match a dictionary word
+            // a lone tile forms no cross word: only longer segments must match
             if segment.len() > 1 && !index.matches_pattern(&segment) {
                 return false;
             }
@@ -1539,7 +1507,9 @@ mod bruteforce {
     fn random_board(seed: u64, n: usize) -> Grid2D {
         let mut state = seed;
         let mut cell = || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((state >> 33) % 100) as usize
         };
         let mut rows = Vec::new();
@@ -1591,7 +1561,8 @@ mod bruteforce {
                             .collect();
                     found.sort();
                     assert_eq!(
-                        found, expected,
+                        found,
+                        expected,
                         "board {} rack {:?} jokers {jokers}",
                         grid.to_rows().join("|"),
                         rack

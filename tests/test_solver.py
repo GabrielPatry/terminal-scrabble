@@ -1,7 +1,6 @@
 """Tests for the 2D board solver (Rust `_rust.SolverDictionary`).
 
-Based on `test_dictionnary.txt`, the dictionary used as example in
-`2D_SOLVER.md`: ABAC, BAC, BADE, BEC, CAB, ABC, AA, AB.
+Based on `test_dictionary.txt`: ABAC, BAC, BADE, BEC, CAB, ABC, AA, AB.
 """
 
 from pathlib import Path
@@ -10,10 +9,10 @@ import pytest
 
 from terminal_scrabble._rust import SolverDictionary
 
-DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionnary.txt")
+DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionary.txt")
 
-# The example board of 2D_SOLVER.md, as a fixed-length string with '|' as
-# the line separator ('+' means "no letter"):
+# Example board, as a fixed-length string with '|' as the line separator
+# ('+' means "no letter"):
 #   + + + A +
 #   + A B A C
 #   + A A + +
@@ -52,7 +51,7 @@ def test_parse_grid_custom_separator(solver: SolverDictionary) -> None:
 
 
 def test_adjacent_positions() -> None:
-    # from 2D_SOLVER.md: in '++AB+C++' the adjacent positions are 1, 4 and 6
+    # in '++AB+C++' the adjacent positions are 1, 4 and 6
     assert SolverDictionary.adjacent_positions("++AB+C++") == [1, 4, 6]
     assert SolverDictionary.adjacent_positions("+++++") == []
     assert SolverDictionary.adjacent_positions("+A+++") == [0, 2]
@@ -142,7 +141,7 @@ def test_one_letter_placements(solver: SolverDictionary) -> None:
     horizontal, vertical = solver.one_letter_placements(EXAMPLE_GRID, SEP, "ABCDE", 0)
     assert len(horizontal) == 5 and all(len(row) == 5 for row in horizontal)
     assert len(vertical) == 5 and all(len(row) == 5 for row in vertical)
-    # horizontal anchors (row check), as in 2D_SOLVER.md:
+    # horizontal anchors (row check):
     # + +  (A) A (A|B)
     # ! A   B  A C
     # ! A   A  ! +
@@ -153,7 +152,7 @@ def test_one_letter_placements(solver: SolverDictionary) -> None:
     assert horizontal[1][0] == ""  # ?ABAC is not a word
     assert horizontal[2][3] == ""  # AA? is not a word
     assert horizontal[3][1] == ""  # ?C is not a word
-    # vertical anchors (column check), as in 2D_SOLVER.md
+    # vertical anchors (column check)
     assert vertical[0][2] == "A"  # ABAC on top of the BAC column
     assert vertical[0][1] == ""  # ?AA is not a word
     assert vertical[0][4] == ""  # ?C is not a word
@@ -193,7 +192,7 @@ def test_render_placements(solver: SolverDictionary) -> None:
 
 
 def test_find_plays(solver: SolverDictionary) -> None:
-    # full resolution of the 2D_SOLVER.md example: placing an 'A' at (0, 2)
+    # full resolution of the example: placing an 'A' at (0, 2)
     # forms AA horizontally and ABAC vertically, and the anchor at (3, 3) —
     # adjacent to the C of the fourth line — completes CAB twice (plays the
     # previous line-scan approach missed: they connect through an
