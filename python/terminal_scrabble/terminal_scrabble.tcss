@@ -77,3 +77,34 @@ Screen {
     color: $text-muted;
     margin-top: 1;
 }
+
+.cell.invalid {
+    border: round $error;
+}
+
+DialogScreen {
+    align: center middle;
+}
+
+#dialog {
+    width: 62;
+    height: auto;
+    padding: 1 2;
+    border: round $error;
+    background: $panel;
+}
+
+#dialog-message {
+    width: 100%;
+    margin-bottom: 1;
+    content-align: center middle;
+}
+
+#dialog-buttons {
+    height: auto;
+    align: center middle;
+}
+
+#dialog-buttons Button {
+    margin: 0 1;
+}

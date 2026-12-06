@@ -11,11 +11,27 @@ from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical
 from textual.events import Blur, Key
 from textual.message import Message
-from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, Static
+from textual.screen import ModalScreen
+from textual.widgets import (
+    Button,
+    Footer,
+    Header,
+    Input,
+    Label,
+    ListItem,
+    ListView,
+    Static,
+)
 
 from terminal_scrabble._rust import Play, SolverDictionary
 from terminal_scrabble.cli import get_dict_path
 from terminal_scrabble.grid import BOARD_SIZE, EMPTY, JOKER, Board
+from terminal_scrabble.validation import (
+    live_invalid_cells,
+    strict_invalid_cells,
+    structural_problems,
+    unknown_word_runs,
+)
 
 SEP = "|"
 MAX_SUGGESTIONS = 50
@@ -87,6 +103,9 @@ class BoardGrid(Static):
         Binding("right", "cursor_right", "right", show=False),
     ]
 
+    class Blurred(Message):
+        """Posted when the board loses focus."""
+
     def __init__(self) -> None:
         super().__init__(id="board")
         self.board = Board()
@@ -103,6 +122,10 @@ class BoardGrid(Static):
 
     def on_mount(self) -> None:
         self.update_cursor(0, 0)
+
+    def on_blur(self, event: Blur) -> None:
+        event.stop()
+        self.post_message(self.Blurred())
 
     @on(Cell.Clicked)
     def on_cell_clicked(self, event: Cell.Clicked) -> None:
@@ -253,6 +276,114 @@ class SuggestionList(ListView):
         self.post_message(self.Blurred())
 
 
+class DialogScreen(ModalScreen[bool]):
+    """Base overlay dialog: a message and a row of buttons."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self.dialog_message = message
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield Label(self.dialog_message, id="dialog-message")
+            with Horizontal(id="dialog-buttons"):
+                yield from self.buttons()
+
+    def buttons(self) -> list[Button]:
+        """The option buttons of the dialog."""
+        raise NotImplementedError
+
+    def on_mount(self) -> None:
+        self.query("#dialog-buttons Button").first().focus()
+
+    def _cycle_button(self, step: int) -> None:
+        """Move the focus to the next (step=1) or previous (step=-1) button."""
+        buttons = list(self.query("#dialog-buttons Button"))
+        if not buttons:
+            return
+        focused = self.app.focused
+        index = buttons.index(focused) if focused in buttons else -1
+        buttons[(index + step) % len(buttons)].focus()
+
+    def action_next_button(self) -> None:
+        self._cycle_button(1)
+
+    def action_prev_button(self) -> None:
+        self._cycle_button(-1)
+
+
+class UnknownWordScreen(DialogScreen):
+    """An unknown word was played: continue anyway, or edit the board.
+
+    The left/right arrows move between the two options, which are also
+    clickable; `y` continues and `e` goes back to the board.
+    """
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("left", "prev_button", "prev", show=False),
+        Binding("right", "next_button", "next", show=False),
+        Binding("y", "confirm", "yes", show=False),
+        Binding("e", "edit", "edit board", show=False),
+    ]
+
+    def __init__(self, words: list[str]) -> None:
+        quoted = ", ".join(f'"{word}"' for word in words)
+        noun, verb = ("word", "doesn't") if len(words) == 1 else ("words", "don't")
+        super().__init__(
+            f"the {noun} {quoted} {verb} exist, do you want to continue anyway ?"
+        )
+        self.words = words
+
+    def buttons(self) -> list[Button]:
+        return [Button("yes", id="dialog-yes"), Button("edit board", id="dialog-edit")]
+
+    def action_confirm(self) -> None:
+        self.dismiss(True)
+
+    def action_edit(self) -> None:
+        self.dismiss(False)
+
+    @on(Button.Pressed, "#dialog-yes")
+    def on_yes_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(True)
+
+    @on(Button.Pressed, "#dialog-edit")
+    def on_edit_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(False)
+
+
+class InvalidBoardScreen(DialogScreen):
+    """Structural problem (flying word, no word on the middle): the only way
+    out is back to the board. Tab stays inside the dialog."""
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("tab", "focus_back", "back to board", show=False),
+        Binding("enter", "back", "back to board", show=False),
+        Binding("escape", "back", "back to board", show=False),
+        Binding("b", "back", "back to board", show=False),
+    ]
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("current board is not valid: " + "; ".join(problems))
+        self.problems = problems
+
+    def buttons(self) -> list[Button]:
+        return [Button("back to board", id="dialog-back")]
+
+    def action_focus_back(self) -> None:
+        self.query_one("#dialog-back", Button).focus()
+
+    def action_back(self) -> None:
+        self.dismiss(False)
+
+    @on(Button.Pressed, "#dialog-back")
+    def on_back_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(False)
+
+
 class ScrabbleApp(App):
     """Main application: board and toggleable suggestions panel."""
 
@@ -273,6 +404,10 @@ class ScrabbleApp(App):
         self.dictionary = load_dictionary(self.dict_path)
         self.status_message = ""
         self.submitted_signature: tuple[str, str] | None = None
+        self.board_invalid_confirmed = False
+        self._validation_dialog_open = False
+        self._shutting_down = False
+        self._warned_words: set[str] = set()
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
@@ -346,6 +481,7 @@ class ScrabbleApp(App):
         if event.key == "backspace":
             self.board_widget.backspace()
             self.refresh_input_state()
+            self.refresh_validation()
             return
         if len(event.key) != 1:
             return
@@ -355,6 +491,70 @@ class ScrabbleApp(App):
         self.board_widget.place(char)
         self.board_widget.advance()
         self.refresh_input_state()
+        self.refresh_validation()
+
+    def invalid_cells(self) -> set[tuple[int, int]]:
+        """The cells to mark red: strict once the user continued invalid."""
+        board = self.board_widget.board
+        if not self.board_invalid_confirmed:
+            return live_invalid_cells(board, self.dictionary)
+        invalid = strict_invalid_cells(board, self.dictionary)
+        if not invalid:
+            self.board_invalid_confirmed = False
+            return live_invalid_cells(board, self.dictionary)
+        return invalid
+
+    def refresh_validation(self) -> None:
+        """Give the invalid cells a red border."""
+        invalid = self.invalid_cells()
+        for cell in self.board_widget.cells:
+            cell.set_class((cell.row, cell.col) in invalid, "invalid")
+
+    @on(BoardGrid.Blurred)
+    def on_board_blurred(self, event: BoardGrid.Blurred) -> None:
+        """Validate the board when it loses focus: structural problems (flying
+        word, no word on the middle) only allow going back to the board, while
+        each unknown word is warned about only once."""
+        if self._validation_dialog_open or self._shutting_down or not self.is_running:
+            return
+        board = self.board_widget.board
+        problems = structural_problems(board)
+        if problems:
+            self._validation_dialog_open = True
+            screen = InvalidBoardScreen(problems)
+            self.push_screen(screen, self.on_invalid_board_answered)
+            return
+        unknown = [word for _, word in unknown_word_runs(board, self.dictionary)]
+        fresh = [word for word in unknown if word not in self._warned_words]
+        if not fresh:
+            return
+        self._warned_words.update(fresh)
+        self._validation_dialog_open = True
+        screen = UnknownWordScreen(fresh)
+        self.push_screen(
+            screen, lambda confirmed: self.on_unknown_word_answered(screen, confirmed)
+        )
+
+    def on_unknown_word_answered(
+        self, screen: UnknownWordScreen, confirmed: bool | None
+    ) -> None:
+        """Apply the answer of the unknown-word dialog: continuing marks the
+        invalid cells red, editing just puts the focus back on the grid."""
+        self._validation_dialog_open = False
+        self.board_invalid_confirmed = bool(confirmed)
+        self.refresh_validation()
+        if not confirmed:
+            self.board_widget.focus()
+
+    def on_invalid_board_answered(self, confirmed: bool | None) -> None:
+        """The only way out of a structural problem is back to the board."""
+        self._validation_dialog_open = False
+        self.board_widget.focus()
+
+    async def action_quit(self) -> None:
+        """Quit, without popping the validation dialog on the way out."""
+        self._shutting_down = True
+        await super().action_quit()
 
     def rack_signature(self) -> tuple[str, str]:
         """What the last solve depends on: the rack and the board."""

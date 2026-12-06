@@ -92,6 +92,21 @@ impl TrieNode {
             c => self.child(c).is_some_and(|n| n.matches_from(pattern, i + 1)),
         }
     }
+
+    /// Does the sub-trie rooted here match `pattern[i..]` as a prefix —
+    /// `'*'` matches any letter, and no end-of-sequence entry is required?
+    fn prefix_from(&self, pattern: &[char], i: usize) -> bool {
+        if i == pattern.len() {
+            return true;
+        }
+        match pattern[i] {
+            '*' => self.children[..EOS_IDX]
+                .iter()
+                .flatten()
+                .any(|child| child.prefix_from(pattern, i + 1)),
+            c => self.child(c).is_some_and(|n| n.prefix_from(pattern, i + 1)),
+        }
+    }
 }
 
 /// The dictionary as the nested-map structure of `2D_SOLVER.md`:
@@ -143,6 +158,12 @@ impl WordTrie {
     pub fn matches(&self, pattern: &[char]) -> bool {
         self.root.matches_from(pattern, 0)
     }
+
+    /// Does at least one word start with `pattern`, `'*'` standing for any
+    /// letter (the prefix version of [`WordTrie::matches`])?
+    pub fn has_prefix_matching(&self, pattern: &[char]) -> bool {
+        self.root.prefix_from(pattern, 0)
+    }
 }
 
 /// The dictionary with the lookup structures needed by the solver.
@@ -181,6 +202,12 @@ impl WordIndex {
     /// letter (used for the wildcard tiles already on the board)?
     pub fn matches_pattern(&self, pattern: &[char]) -> bool {
         self.trie.matches(pattern)
+    }
+
+    /// Does at least one word start with `pattern`, with `'*'` matching any
+    /// letter?
+    pub fn has_prefix_matching(&self, pattern: &[char]) -> bool {
+        self.trie.has_prefix_matching(pattern)
     }
 
     /// The nested-map structure itself, for the grouped walks of the solver.
@@ -491,6 +518,24 @@ mod tests {
         assert!(!idx.is_word("BC"));
         assert!(!idx.is_word("ABACC"));
         assert!(!idx.is_word(""));
+    }
+
+    #[test]
+    fn test_has_prefix_matching() {
+        let idx = spec_index();
+        // without wildcards it is the plain prefix check
+        assert!(idx.has_prefix_matching(&['A', 'B']));
+        assert!(idx.has_prefix_matching(&['A', 'B', 'A']));
+        assert!(!idx.has_prefix_matching(&['A', 'B', 'B']));
+        assert!(!idx.has_prefix_matching(&['D']));
+        // '*' matches any letter: AB? has ABAC and ABC, ?AC has ABC
+        assert!(idx.has_prefix_matching(&['A', 'B', '*']));
+        assert!(idx.has_prefix_matching(&['*', 'A', 'C']));
+        assert!(idx.has_prefix_matching(&['*']));
+        assert!(!idx.has_prefix_matching(&['*', 'B', 'B']));
+        assert!(!idx.has_prefix_matching(&['A', '*', 'X']));
+        // the empty pattern is a prefix of everything
+        assert!(idx.has_prefix_matching(&[]));
     }
 
     #[test]

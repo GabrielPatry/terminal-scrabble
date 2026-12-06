@@ -3,23 +3,33 @@
 from pathlib import Path
 
 from textual.geometry import Offset
-from textual.widgets import Input, Label, ListView
+from textual.widgets import Button, Input, Label, ListView
 
 from terminal_scrabble._rust import Play
 from terminal_scrabble.grid import Board
 from terminal_scrabble.tui import (
     MAX_SUGGESTIONS,
+    DialogScreen,
+    InvalidBoardScreen,
     ScrabbleApp,
     SuggestionItem,
+    UnknownWordScreen,
     board_grid_string,
     parse_rack,
 )
 
 DICT_PATH = str(Path(__file__).resolve().parent.parent / "test_dictionnary.txt")
 
+CENTER = 7
+
 
 def make_app() -> ScrabbleApp:
     return ScrabbleApp(dict_path=DICT_PATH)
+
+
+def type_at_center(app: ScrabbleApp) -> None:
+    """Move the board cursor to the middle cell (7, 7)."""
+    app.board_widget.update_cursor(CENTER, CENTER)
 
 
 def test_board_grid_string_is_row_lines() -> None:
@@ -162,13 +172,11 @@ async def test_status_shows_direction_mode() -> None:
         await pilot.pause()
 
 
-
-
-
 async def test_submitting_rack_populates_suggestions() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -185,6 +193,7 @@ async def test_suggestions_sorted_best_first() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"AC", "enter")
@@ -218,6 +227,7 @@ async def test_suggestion_highlight_shows_overlay_at_position() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -240,6 +250,7 @@ async def test_click_clears_overlay() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -260,6 +271,7 @@ async def test_overlay_covers_played_letters() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -267,8 +279,13 @@ async def test_overlay_covers_played_letters() -> None:
         app.query_one("#suggestions", ListView).focus()
         await pilot.press("down")
         await pilot.pause()
+        item = app.query_one("#suggestions", ListView).query(SuggestionItem)[0]
         overlay = {c.row * 15 + c.col for c in app.board_widget.preview_cells}
-        assert 0 in overlay and 1 in overlay
+        if item.vertical:
+            expected = {(item.row + i) * 15 + item.col for i in range(len(item.word))}
+        else:
+            expected = {item.row * 15 + item.col + i for i in range(len(item.word))}
+        assert overlay == expected
         await pilot.pause()
 
 
@@ -276,6 +293,7 @@ async def test_preview_green_only_on_new_letters() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -283,9 +301,10 @@ async def test_preview_green_only_on_new_letters() -> None:
         app.query_one("#suggestions", ListView).focus()
         await pilot.press("down")
         await pilot.pause()
-        assert not app.board_widget.is_preview(0, 0)
-        assert not app.board_widget.is_preview(0, 1)
-        assert app.board_widget.is_preview(0, 2)
+        # the first play is ABC at (7, 7): only the new C at (7, 9) is green
+        assert not app.board_widget.is_preview(7, 7)
+        assert not app.board_widget.is_preview(7, 8)
+        assert app.board_widget.is_preview(7, 9)
         await pilot.pause()
 
 
@@ -293,6 +312,7 @@ async def test_focusing_board_clears_overlay_before_typing() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -352,6 +372,7 @@ async def test_input_fresh_after_solve_then_stale_on_change() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -370,6 +391,7 @@ async def test_input_stale_when_board_changes() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -403,6 +425,7 @@ async def test_overlay_clears_when_list_loses_focus() -> None:
     app = make_app()
     async with app.run_test(size=(170, 60)) as pilot:
         app.board_widget.focus()
+        type_at_center(app)
         await pilot.press("a", "b")
         app.query_one("#side-input", Input).focus()
         await pilot.press(*"C", "enter")
@@ -415,3 +438,276 @@ async def test_overlay_clears_when_list_loses_focus() -> None:
         await pilot.pause()
         assert app.board_widget.preview_word == ""
         assert not app.board_widget.preview_cells
+
+
+async def test_typing_valid_word_has_no_red_border() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b")
+        await pilot.pause()
+        assert app.board_widget.board.get(7, 7) == "A"
+        assert not app.board_widget.cell_at(7, 7).has_class("invalid")
+        assert not app.board_widget.cell_at(7, 8).has_class("invalid")
+        await pilot.pause()
+
+
+async def test_typing_non_radical_marks_cells_red() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "x")  # ABX is not a radical
+        await pilot.pause()
+        assert app.board_widget.cell_at(7, 7).has_class("invalid")
+        assert app.board_widget.cell_at(7, 8).has_class("invalid")
+        assert app.board_widget.cell_at(7, 9).has_class("invalid")
+        await pilot.pause()
+
+
+async def test_backspace_clears_red_border() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "x")
+        await pilot.pause()
+        assert app.board_widget.cell_at(7, 9).has_class("invalid")
+        await pilot.press("backspace")  # back to AB, a word
+        await pilot.pause()
+        assert not any(cell.has_class("invalid") for cell in app.board_widget.cells)
+        await pilot.pause()
+
+
+async def test_typing_off_center_marks_red() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press("a", "b")  # at (0, 0) and (0, 1): no letter on the middle
+        await pilot.pause()
+        assert app.board_widget.cell_at(0, 0).has_class("invalid")
+        assert app.board_widget.cell_at(0, 1).has_class("invalid")
+        await pilot.pause()
+
+
+async def test_blur_with_valid_board_shows_no_dialog() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b")
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert not isinstance(app.screen, DialogScreen)
+        await pilot.pause()
+
+
+async def test_blur_with_unknown_word_shows_unknown_word_dialog() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "x")  # ABX is not a word
+        await pilot.pause()
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, UnknownWordScreen)
+        message = app.screen.query_one("#dialog-message", Label)
+        assert str(message.render()) == (
+            'the word "ABX" doesn\'t exist, do you want to continue anyway ?'
+        )
+        await pilot.pause()
+
+
+async def test_unknown_word_dialog_continue_marks_red() -> None:
+    # ABA is a valid radical while typing (no red), but not a word: after
+    # continuing on the dialog, its letters turn red
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "a")
+        await pilot.pause()
+        assert not app.board_widget.cell_at(7, 7).has_class("invalid")
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, UnknownWordScreen)
+        await pilot.press("y")
+        await pilot.pause()
+        assert not isinstance(app.screen, DialogScreen)
+        assert app.board_widget.cell_at(7, 7).has_class("invalid")
+        assert app.board_widget.cell_at(7, 8).has_class("invalid")
+        assert app.board_widget.cell_at(7, 9).has_class("invalid")
+        await pilot.pause()
+
+
+async def test_unknown_word_dialog_edit_board_focuses_grid() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "a")  # ABA: radical, not a word
+        await pilot.pause()
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, UnknownWordScreen)
+        await pilot.press("e")
+        await pilot.pause()
+        assert not isinstance(app.screen, DialogScreen)
+        # the board is kept as-is and the focus is back on the grid
+        assert app.board_widget.board.get(7, 7) == "A"
+        assert app.board_widget.board.get(7, 8) == "B"
+        assert app.board_widget.board.get(7, 9) == "A"
+        assert app.board_widget.has_focus
+        assert not any(cell.has_class("invalid") for cell in app.board_widget.cells)
+        await pilot.pause()
+
+
+async def test_unknown_word_dialog_arrows_move_between_buttons() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "x")
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, UnknownWordScreen)
+        yes = app.screen.query_one("#dialog-yes", Button)
+        edit = app.screen.query_one("#dialog-edit", Button)
+        assert app.focused is yes
+        await pilot.press("right")
+        await pilot.pause()
+        assert app.focused is edit
+        await pilot.press("left")
+        await pilot.pause()
+        assert app.focused is yes
+        # clicking the edit button also works
+        await pilot.click(offset=Offset(edit.region.x + 1, edit.region.y + 1))
+        await pilot.pause()
+        assert not isinstance(app.screen, DialogScreen)
+        assert app.board_widget.has_focus
+        await pilot.pause()
+
+
+async def test_unknown_word_warned_only_once_per_word() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "x")  # ABX: unknown
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, UnknownWordScreen)
+        await pilot.press("y")
+        await pilot.pause()
+        # a second unknown word (AQ below the A) warns again, for AQ only
+        app.board_widget.focus()
+        app.board_widget.update_cursor(8, 7)
+        await pilot.press("q")
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, UnknownWordScreen)
+        message = str(app.screen.query_one("#dialog-message", Label).render())
+        assert '"AQ"' in message
+        assert '"ABX"' not in message
+        await pilot.press("y")
+        await pilot.pause()
+        # both words already warned: no dialog anymore
+        app.board_widget.focus()
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert not isinstance(app.screen, DialogScreen)
+        await pilot.pause()
+
+
+async def test_flying_word_shows_back_to_board_only() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        # BEC far from the center: a valid word, but flying
+        app.board_widget.update_cursor(0, 0)
+        await pilot.press("b", "e", "c")
+        type_at_center(app)
+        await pilot.press("a", "b")
+        await pilot.pause()
+        assert not any(cell.has_class("invalid") for cell in app.board_widget.cells)
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, InvalidBoardScreen)
+        assert not isinstance(app.screen, UnknownWordScreen)
+        message = str(app.screen.query_one("#dialog-message", Label).render())
+        assert 'the word "BEC" is not linked to the other words' in message
+        # the only option is "back to board"
+        assert len(app.screen.query("#dialog-buttons Button")) == 1
+        assert len(app.screen.query("#dialog-yes")) == 0
+        await pilot.press("b")
+        await pilot.pause()
+        assert not isinstance(app.screen, DialogScreen)
+        assert app.board_widget.has_focus
+        assert app.board_widget.board.get(0, 0) == "B"
+        assert app.board_widget.board.get(7, 7) == "A"
+        await pilot.pause()
+
+
+async def test_no_middle_shows_back_to_board_only_and_blocks_tab() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        await pilot.press("a", "b")  # at (0, 0): no word crosses the middle
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, InvalidBoardScreen)
+        message = str(app.screen.query_one("#dialog-message", Label).render())
+        assert "no word crosses the middle of the board" in message
+        assert len(app.screen.query("#dialog-buttons Button")) == 1
+        # tab does not give access to the other widgets: focus stays in the dialog
+        back = app.screen.query_one("#dialog-back", Button)
+        await pilot.press("tab")
+        await pilot.pause()
+        assert isinstance(app.screen, InvalidBoardScreen)
+        assert app.focused is back
+        await pilot.press("enter")
+        await pilot.pause()
+        assert not isinstance(app.screen, DialogScreen)
+        assert app.board_widget.has_focus
+        await pilot.pause()
+
+
+async def test_structural_problem_takes_precedence_over_unknown_word() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        app.board_widget.update_cursor(0, 0)
+        await pilot.press("b", "e", "c")  # flying word
+        type_at_center(app)
+        await pilot.press("a", "b", "x")  # ABX: unknown word
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        # the flying word leaves no choice: back to board, no "continue anyway"
+        assert isinstance(app.screen, InvalidBoardScreen)
+        assert not isinstance(app.screen, UnknownWordScreen)
+        await pilot.press("b")
+        await pilot.pause()
+        assert app.board_widget.has_focus
+        await pilot.pause()
+
+
+async def test_fixing_the_board_after_continue_clears_red() -> None:
+    app = make_app()
+    async with app.run_test(size=(170, 60)) as pilot:
+        app.board_widget.focus()
+        type_at_center(app)
+        await pilot.press("a", "b", "a")  # ABA: radical, not a word
+        app.query_one("#side-input", Input).focus()
+        await pilot.pause()
+        assert isinstance(app.screen, UnknownWordScreen)
+        await pilot.press("y")
+        await pilot.pause()
+        assert app.board_widget.cell_at(7, 7).has_class("invalid")
+        app.board_widget.focus()
+        app.board_widget.update_cursor(7, 10)
+        await pilot.press("c")  # ABAC is a word
+        await pilot.pause()
+        assert not any(cell.has_class("invalid") for cell in app.board_widget.cells)
+        await pilot.pause()

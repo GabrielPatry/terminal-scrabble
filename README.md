@@ -63,6 +63,24 @@ The project also ships a dedicated terminal user interface built with
   the letters the play would add are highlighted in green, letters already
   on the board keep their look (jokers are shown as `*`); press `ctrl+s` to
   hide or show the sidebar.
+- The board is validated live against the dictionary: while you type, the
+  cells of a run that is not a radical (no dictionary word starts with it)
+  get a red border, and so does every tile when the grid has no letter on
+  the middle cell. When the board loses focus while invalid, two cases are
+  distinguished:
+  - an unknown word was played but everything stays connected: an overlay
+    dialog asks `the word "XXX" doesn't exist, do you want to continue
+    anyway ?` with `yes` / `edit board` options (left/right arrows move
+    between them, they are also clickable, `y`/`e` work too). `yes` keeps
+    the board and marks the offending cells red (so a valid radical that is
+    not a word, like `ABA` when only `ABAC` exists, turns red); `edit board`
+    just puts the focus back on the grid. Each unknown word is warned about
+    only once, so words outside the dictionary can be played freely after
+    the first warning;
+  - a word is "flying" (not linked to the others) or no word crosses the
+    middle: there is no "continue anyway" here — the dialog only offers
+    `back to board` (tab cannot leave the dialog), and dismissing it puts
+    the focus back on the grid to edit it.
 
 The TUI loads `dictionnary.txt` from the working directory (the same file
 the CLI uses); the sidebar shows a status message when it cannot be found.
@@ -119,6 +137,9 @@ terminal-scrabble/
 │   └── terminal_scrabble/
 │       ├── __init__.py         # Package init
 │       ├── cli.py              # CLI interface
+│       ├── grid.py             # 15x15 board model
+│       ├── validation.py       # Live/strict board validation rules
+│       ├── tui.py              # Textual TUI (board + suggestions)
 │       ├── _rust.pyi           # Type stubs for the Rust extension
 │       └── py.typed            # PEP 561 marker
 ├── tests/
@@ -145,6 +166,10 @@ The Rust extension (`terminal_scrabble._rust`) exposes a single
    sorted best first
 3. **`find_radicals(letters, jokers)`**: every sequence buildable from the
    letters that at least one word starts with
+3b. **`is_word(word)` / `has_prefix(prefix)` / `has_prefix_matching(pattern)`**:
+   word-existence and prefix checks, one walk of the trie; in the `*_matching`
+   variants and in `is_word`, `'*'` matches any letter (the joker tiles of
+   the board)
 4. **`find_words_matching(radical, letters, jokers)`**: all the words having
    a given radical — a board window with letters at their index, `'+'`
    free slots and `'*'` wildcard tiles

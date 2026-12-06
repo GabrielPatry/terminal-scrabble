@@ -82,6 +82,30 @@ def test_has_prefix(solver: SolverDictionary) -> None:
     assert not solver.has_prefix("D")
 
 
+def test_has_prefix_matching(solver: SolverDictionary) -> None:
+    # same as has_prefix without wildcards
+    assert solver.has_prefix_matching("AB")
+    assert solver.has_prefix_matching("ABA")
+    assert not solver.has_prefix_matching("ABB")
+    # '*' matches any letter (the joker tiles of the board)
+    assert solver.has_prefix_matching("AB*")  # ABAC, ABC
+    assert solver.has_prefix_matching("*AC")  # ABC
+    assert solver.has_prefix_matching("*")
+    assert not solver.has_prefix_matching("*BB")
+    assert not solver.has_prefix_matching("A*X")
+    # lowercase is uppercased
+    assert solver.has_prefix_matching("ab*")
+
+
+def test_is_word_with_wildcard(solver: SolverDictionary) -> None:
+    # '*' matches any letter: A*C matches ABC
+    assert solver.is_word("A*C")
+    assert solver.is_word("*B")
+    assert solver.is_word("AB*")  # ABC
+    assert not solver.is_word("A*X")
+    assert not solver.is_word("ABX")
+
+
 def test_find_radicals(solver: SolverDictionary) -> None:
     # with one A and one B, the only radicals are A, B, AB and BA
     assert set(solver.find_radicals("AB", 0)) == {"A", "B", "AB", "BA"}

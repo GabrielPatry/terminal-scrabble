@@ -858,6 +858,13 @@ impl SolverDictionary {
         self.index.has_prefix(&prefix.to_uppercase())
     }
 
+    /// Does at least one dictionary word start with `pattern`, where `'*'`
+    /// matches any letter (for the wildcard tiles of the board)?
+    pub fn has_prefix_matching(&self, pattern: String) -> bool {
+        self.index
+            .has_prefix_matching(&pattern.to_uppercase().chars().collect::<Vec<_>>())
+    }
+
     /// Empty positions of `line` adjacent to at least one tile
     /// (in `"++AB+C++"`: `[1, 4, 6]`).
     #[staticmethod]
