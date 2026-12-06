@@ -7,6 +7,8 @@ authors = [
     { name = "gabriel", email = "144031387+GabrielPatry@users.noreply.github.com" }
 ]
 requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "textual>=8.2.8",
 ]
@@ -37,13 +39,8 @@ cache-keys = [
 [tool.ruff]
 src = ["python"]
 
-[tool.ruff.lint.per-file-ignores]
-# marimo cells display their last expression, which ruff sees as useless
-"notebooks/**" = ["B018"]
-
 [dependency-groups]
 dev = [
-    "ipykernel>=7.4.0",
     "pytest",
     "pytest-asyncio>=1.4.1",
     "ruff",
