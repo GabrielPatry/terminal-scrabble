@@ -20,14 +20,15 @@ All commands must go through `uv`. Do not call `pip`, `python`, `pytest`, `ruff`
 | Lint | `uv run ruff check .` |
 | Format | `uv run ruff format .` |
 | Type check | `uv run ty check .` |
-| Run tests | `uv run pytest` |
+| Run Python tests | `uv run pytest` |
+| Run Rust tests | `uv run --no-project cargo test` |
 
 ### Verification loop
 
 Before considering any task complete, run the full verification loop:
 
 ```bash
-uv sync && uv run ruff check . && uv run ty check . && uv run pytest
+uv sync && uv run ruff check . && uv run ty check . && uv run pytest && uv run --no-project cargo test
 ```
 
 All checks must pass. Do not skip any step.
@@ -58,6 +59,7 @@ All checks must pass. Do not skip any step.
 
 ### Testing
 - **Requirement**: Write unit tests for every function including Rust functions
+- **Running them**: Rust unit tests (the `#[cfg(test)]` modules in `src/`) are run with `uv run --no-project cargo test`; they are not covered by `pytest` and must be part of the verification loop above
 
 ### Code Quality
 - Use proper organization with file separation
